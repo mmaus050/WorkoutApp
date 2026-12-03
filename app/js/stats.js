@@ -230,12 +230,12 @@ export function daysAgo(t, now = Date.now()) {
 
 /**
  * Double progression: keep the weight until every set reaches the top of the rep range,
- * then add a step. reps: logged reps per set (null for unlogged).
+ * then add a step. reps: logged reps per set (null for unlogged, 0 for a missed set).
  * Returns { status: 'incomplete'|'up'|'same', logged, sets }.
  */
 export function progressVerdict(reps, sets, targetReps) {
   const { max } = parseReps(targetReps);
-  const got = reps.slice(0, sets).filter((r) => r > 0);
+  const got = reps.slice(0, sets).filter((r) => r != null);
   if (got.length < sets) return { status: 'incomplete', logged: got.length, sets };
   return { status: got.every((r) => r >= (max ?? 5)) ? 'up' : 'same', logged: got.length, sets };
 }

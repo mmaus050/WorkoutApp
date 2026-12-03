@@ -1,7 +1,7 @@
 // The Train page: day tabs, the day's plate-coloured band with its hour bar, and the
 // timed session laid out as a timeline. The same page is the live workout once started.
 
-import { h, clear, icon, openSheet, confirmDialog, toast, fmtShortDate, fmtSet } from '../dom.js';
+import { h, clear, icon, openSheet, confirmDialog, toast, fmtShortDate, fmtSet, fmtWeight } from '../dom.js';
 import { getState, getExercise, update } from '../store.js';
 import { CARDIO, WEEKDAYS } from '../data.js';
 import { schedule, slotLabels, fmtClock, doseText } from '../schedule.js';
@@ -167,7 +167,6 @@ function exCard(ctx, exId, tag, dose, { b = null, itemIdx = null, onWeight } = {
   const info = h('div', { class: 'info' },
     h('h4', {}, !fig && tag ? h('span', { class: 'tag inline', text: tag }) : null, ex.name),
     h('p', { class: 'dose', text: dose }),
-    ex.cues?.length ? h('ul', {}, ex.cues.map((c) => h('li', { text: c }))) : null,
   );
   if (b != null && W.hasWeightBox(exId)) {
     const input = h('input', {
@@ -177,25 +176,27 @@ function exCard(ctx, exId, tag, dose, { b = null, itemIdx = null, onWeight } = {
         const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, '');
         if (v !== e.target.value) e.target.value = v;
         W.setWorkingWeight(exId, v, ctx.unit);
+        ctx.refreshSetWeights?.(exId);
         onWeight?.();
       },
       onfocus: (e) => e.target.select(),
     });
-    info.append(h('label', { class: 'wt' }, WEIGHT_LABEL[ex.kind] ?? 'Weight', input, h('span', { text: ctx.unit })));
+    info.append(h('label', { class: 'wt' }, h('span', { class: 'wl', text: WEIGHT_LABEL[ex.kind] ?? 'Weight' }), input, h('span', { text: ctx.unit })));
   }
   const last = b != null ? lastTimeText(exId, ctx.unit) : null;
-  if (last || (b != null && ctx.live)) {
-    info.append(h('p', { class: 'last' },
-      last ?? '',
-      ctx.live && itemIdx != null
-        ? h('button', { type: 'button', class: 'linkish', onclick: () => pickExercise({ title: `Swap ${ex.name}`, onPick: (id) => W.swapInSession(b, itemIdx, id) }) }, icon('swap', 14), 'Swap')
-        : null,
-    ));
-  }
+  const lastLine = last || (b != null && ctx.live)
+    ? h('p', { class: 'last' },
+        last ?? '',
+        ctx.live && itemIdx != null
+          ? h('button', { type: 'button', class: 'linkish', onclick: () => pickExercise({ title: `Swap ${ex.name}`, onPick: (id) => W.swapInSession(b, itemIdx, id) }) }, icon('swap', 14), 'Swap')
+          : null,
+      )
+    : null;
   return h('article', { class: 'ex' },
     h('div', { class: 'exin' + (fig ? '' : ' nofig') },
       fig ? h('div', { class: 'pic' }, fig, tag ? h('span', { class: 'tag', text: tag }) : null) : null,
       info,
+      lastLine,
     ),
   );
 }
@@ -253,11 +254,12 @@ function liftStep(ctx, blk, b) {
   const rows = h('div', { class: 'sets' });
   const choices = W.repChoices(blk.reps);
   const target = parseReps(blk.reps);
+  const word = superset ? 'Round' : 'Set';
   sets.forEach((t, i) => {
     rows.append(
       h('div', { class: 'set', id: `row-${b}-${i}` },
-        h('div', { class: 'st' }, h('b', { class: 't', text: fmtClock(t) }), h('span', { class: 'n', text: `${superset ? 'Round' : 'Set'} ${i + 1}` })),
-        h('div', { class: 'lifts' }, blk.items.map((exId, k) => repGroup(ctx, b, i, exId, labels.items[k], choices, target))),
+        h('div', { class: 'st' }, h('b', { class: 't', text: fmtClock(t) }), h('span', { class: 'n', text: `${word} ${i + 1}` })),
+        h('div', { class: 'lifts' }, blk.items.map((exId, k) => liftLine(ctx, b, i, exId, labels.items[k], `${word} ${i + 1}`, choices, target))),
       ),
     );
   });
@@ -274,7 +276,53 @@ function liftStep(ctx, blk, b) {
   ];
 }
 
-function repGroup(ctx, b, i, exId, label, choices, target) {
+/** Weight box for one set. Typing a weight carries it to the later sets you haven't logged. */
+function setWeightBox(ctx, b, i, exId, label, setName) {
+  if (!W.hasWeightBox(exId)) return null;
+  const shown = () => (ctx.live ? W.setWeight(b, i, exId, ctx.live) : W.workingWeight(exId, ctx.unit));
+  const input = h('input', {
+    class: 'sw', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: shown(),
+    'aria-label': `${label} weight, ${setName.toLowerCase()} (${ctx.unit})`,
+    oninput: (e) => {
+      const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, '');
+      if (v !== e.target.value) e.target.value = v;
+      if (!ctx.live) return; // saved on change, once the workout has started
+      W.setSetWeight(b, i, exId, v);
+      ctx.refreshSetWeights(exId);
+      ctx.redrawProg?.();
+    },
+    onchange: async (e) => {
+      if (ctx.live) {
+        if (e.target.value === '') e.target.value = shown();
+        return;
+      }
+      const v = e.target.value;
+      if (!(await ensureSession(ctx.dayId))) {
+        e.target.value = shown();
+        return;
+      }
+      W.setSetWeight(b, i, exId, v);
+      update(() => {});
+    },
+    onfocus: (e) => e.target.select(),
+  });
+  (ctx.setWeightInputs ??= []).push({ exId, input, shown });
+  ctx.refreshSetWeights ??= (id) => {
+    for (const x of ctx.setWeightInputs) if (x.exId === id && x.input !== document.activeElement) x.input.value = x.shown();
+  };
+  return h('label', { class: 'swl' }, input, h('span', { text: ctx.unit }));
+}
+
+function liftLine(ctx, b, i, exId, label, setName, choices, target) {
+  const weight = setWeightBox(ctx, b, i, exId, label, setName);
+  const group = repGroup(ctx, b, i, exId, label, choices, target, weight?.querySelector('input'));
+  return h('div', { class: 'lift' },
+    h('div', { class: 'lh' }, h('b', { text: label }), h('span', { class: 'nm', text: W.nameOf(exId) }), weight),
+    group,
+  );
+}
+
+function repGroup(ctx, b, i, exId, label, choices, target, weightInput) {
   const lo = target.min ?? 3;
   const hi = target.max ?? 5;
   const group = h('div', { class: 'rp', role: 'group', 'aria-label': `${label} reps, ${i + 1}` });
@@ -296,12 +344,11 @@ function repGroup(ctx, b, i, exId, label, choices, target) {
   };
   mark();
 
-  // Start scrolled to the target range, or far enough along to show the logged count.
-  const r = got();
-  const first = r == null ? lo : r < lo ? r : r > hi ? Math.max(lo, r - 2) : lo;
+  // Start at 0, scrolled along only if a logged count would be out of view.
   requestAnimationFrame(() => {
-    const btn = buttons[first - 1];
-    if (btn) group.scrollLeft = btn.offsetLeft - (buttons[0]?.offsetLeft ?? 0);
+    const btn = buttons[choices.indexOf(got())];
+    const over = btn ? btn.offsetLeft + btn.offsetWidth + 24 - group.clientWidth : 0;
+    if (over > 0) group.scrollLeft = over;
   });
 
   const tap = async (v) => {
@@ -315,21 +362,23 @@ function repGroup(ctx, b, i, exId, label, choices, target) {
     const err = W.logReps(b, i, exId, v);
     if (err) {
       toast(err);
-      document.querySelector(`input[aria-label^="${CSS.escape(W.nameOf(exId))}"]`)?.focus();
+      weightInput?.focus();
       return;
     }
     mark();
+    ctx.refreshSetWeights?.(exId);
     ctx.redrawProg?.();
   };
-  return h('div', { class: 'lift' }, h('span', { text: label }), group);
+  return group;
 }
 
 function askReps(label, onDone) {
   const input = h('input', { class: 'input', inputmode: 'numeric', pattern: '[0-9]*', placeholder: 'Reps', 'aria-label': 'Reps' });
   let close;
   const save_ = () => {
-    const v = Number(input.value.replace(/\D/g, ''));
-    if (!v) return toast('Enter a number of reps');
+    const digits = input.value.replace(/\D/g, '');
+    if (!digits) return toast('Enter a number of reps');
+    const v = Number(digits);
     close();
     onDone(v);
   };
@@ -390,21 +439,25 @@ function doneStep(ctx) {
   const draw = () => {
     clear(box);
     if (!ctx.live) {
-      box.append(h('p', { class: 'how', text: 'Press Start, then tap the reps you get. Your progression notes for next time show up here.' }));
+      box.append(h('p', { class: 'how', text: 'Press Start, then tap the reps you get (0 for a missed set). Your progression notes for next time show up here.' }));
       return;
     }
     for (const x of W.liftResults(ctx.live)) {
       const w = W.workingWeight(x.exId, ctx.unit);
       const inc = W.incFor(x.exId, ctx.unit);
+      const hit = allSame(x.reps) ? `All ${x.reps[0]}s` : `Every set hit ${parseReps(x.target).max ?? 5}+`;
+      const earned = W.earnedIncrease(x, ctx.unit);
       let vd;
       let up = false;
       if (x.verdict.status === 'incomplete') vd = `${x.verdict.logged} of ${x.sets} sets logged`;
-      else if (x.verdict.status === 'up') {
+      else if (x.verdict.status !== 'up') vd = `Same weight next time${w !== '' ? ` (${w} ${ctx.unit})` : ''}, and beat these reps.`;
+      else if (!W.hasWeightBox(x.exId) || !inc) {
         up = true;
-        vd = W.hasWeightBox(x.exId) && inc
-          ? `${allSame(x.reps) ? `All ${x.reps[0]}s` : `Every set hit ${parseReps(x.target).max ?? 5}+`}. Add ${inc} ${ctx.unit} next time${w !== '' ? ` (${w} → ${Number(w) + inc} ${ctx.unit})` : ''}.`
-          : 'All reps hit. Make it harder next time.';
-      } else vd = `Same weight next time${w !== '' ? ` (${w} ${ctx.unit})` : ''}, and beat these reps.`;
+        vd = 'All reps hit. Make it harder next time.';
+      } else if (earned) {
+        up = true;
+        vd = `${hit}. Add ${inc} ${ctx.unit} next time${earned.from ? ` (${fmtWeight(earned.from)} → ${fmtWeight(earned.to)} ${ctx.unit})` : ''}.`;
+      } else vd = `${hit}, but the weight changed between sets, so it stays at ${w !== '' ? `${w} ${ctx.unit}` : 'the same weight'}.`;
       box.append(h('div', { class: 'pr' },
         h('b', { text: `${x.slot}: ${W.nameOf(x.exId)}` }),
         h('span', { class: 'rr', text: x.reps.map((r) => r ?? '–').join(' ') }),

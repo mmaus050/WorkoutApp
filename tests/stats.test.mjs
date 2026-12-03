@@ -102,6 +102,7 @@ test('double progression verdict', () => {
   assert.equal(progressVerdict([5, 5, 4, 5], 4, '3-5').status, 'same');
   assert.equal(progressVerdict([5, null, 5], 3, '3-5').status, 'incomplete');
   assert.equal(progressVerdict([5, 5, 5], 3, '5').status, 'up');
+  assert.deepEqual(progressVerdict([5, 5, 5, 0], 4, '3-5'), { status: 'same', logged: 4, sets: 4 }, 'a missed set counts as logged');
 });
 
 test('session duration prefers the paused-aware clock time', () => {

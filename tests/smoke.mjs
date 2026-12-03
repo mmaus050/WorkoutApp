@@ -52,6 +52,7 @@ try {
   await page.getByRole('heading', { name: 'Day 1: Bench' }).waitFor();
   assert.equal(await page.locator('.daytab').count(), 5, 'four day tabs and the plan tab');
   assert.ok((await page.locator('.pic svg').count()) >= 5, 'lifter figures drawn');
+  assert.equal(await page.locator('.ex li').count(), 0, 'no tips on the exercise cards');
   assert.equal(await page.locator('#go').textContent(), 'Start');
   assert.match(await page.locator('.ticks').textContent(), /19:30.*29:00.*40:00.*60:00/);
   await shot(page, '01-day');
@@ -68,22 +69,36 @@ try {
   step = 'log the superset and singles';
   await page.getByLabel('Weighted Pull-Up Added weight (lb)').fill('25');
   await tapReps(page, 'A1', [5, 5, 5, 5]);
-  await tapReps(page, 'A2', [5, 5, 4, 4]);
+  await tapReps(page, 'A2', [5, 5, 4, 0]);
   await tapReps(page, 'B', [7, 6, 5]);
   await page.getByText('Every set hit 5+. Add 5 lb next time.').waitFor();
-  await page.getByLabel('Single-Leg KB Deadlift Kettlebell (lb)').fill('53');
-  await tapReps(page, 'C', [4, 4, 4]);
   await page.getByText('All 5s. Add 5 lb next time (185 → 190 lb).').waitFor();
+  await page.locator('.pr', { hasText: 'A2: Weighted Pull-Up' }).getByText('5 5 4 0').waitFor();
   await page.getByText('Same weight next time (25 lb), and beat these reps.').waitFor();
 
-  step = 'rep strip opens on the target and keeps big sets in view';
+  step = 'change the weight between sets';
+  const setW = (slot, i) => page.getByLabel(`${slot} weight, set ${i} (lb)`);
+  await page.getByLabel('Single-Leg KB Deadlift Kettlebell (lb)').fill('53');
+  assert.equal(await setW('C', 3).inputValue(), '53', 'sets start at the working weight');
+  await setW('C', 2).fill('44');
+  assert.equal(await setW('C', 3).inputValue(), '44', 'later sets follow a changed weight');
+  assert.equal(await setW('C', 1).inputValue(), '53');
+  await tapReps(page, 'C', [4, 4, 4]);
+  const r4 = page.getByLabel('A1 weight, round 4 (lb)');
+  await r4.fill('175');
+  await page.getByText('All 5s, but the weight changed between sets, so it stays at 185 lb.').waitFor();
+  await r4.fill('185');
+  await page.getByText('All 5s. Add 5 lb next time (185 → 190 lb).').waitFor();
+
+  step = 'rep strip starts at 0 and keeps big sets in view';
   const view = (slot, i, v) => round(page, slot, i).evaluate((g, v) => {
     const btn = g.querySelector(`[data-v="${v}"]`);
     const a = g.getBoundingClientRect();
     const b = btn.getBoundingClientRect();
     return b.left >= a.left - 1 && b.right <= a.right + 1;
   }, v);
-  assert.ok(await view('A1', 2, 3), '3 is the first button showing');
+  assert.ok(await view('A1', 2, 0), '0 is showing');
+  assert.ok(await view('A1', 2, 5), '5 is showing without a swipe');
   await page.reload();
   await round(page, 'B', 1).waitFor();
   assert.ok(await view('B', 1, 7), 'a logged 7 stays in view after reload');
@@ -123,6 +138,7 @@ try {
   await page.getByRole('heading', { name: 'Day 1: Bench' }).waitFor();
   assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '190');
   await page.getByText(/Last time \(.+\): 185 lb × 5 5 5 5/).waitFor();
+  await page.getByText(/Last time \(.+\): 53×4, 44×4, 44×4/).waitFor();
   assert.equal(await page.locator('#bar').isVisible(), true, 'clock bar on day pages');
 
   step = 'history';
@@ -130,6 +146,7 @@ try {
   await page.getByRole('link', { name: /Bench/ }).click();
   await page.getByRole('heading', { name: 'What you did' }).waitFor();
   await page.getByText('Neck done').waitFor();
+  await page.getByText('+25 lb × 5 5 4 0').waitFor();
 
   step = 'plan guide and editor';
   await page.goto(base + '#/plan');

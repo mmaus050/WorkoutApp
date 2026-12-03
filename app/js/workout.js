@@ -52,11 +52,11 @@ export function rampSets(exId, unit) {
   });
 }
 
-/** Rep buttons for a set: 1 up to well past the target ("3-5" → 1–10, "8-12" → 1–17). */
+/** Rep buttons for a set: 0 (a missed set) up to well past the target ("3-5" → 0–10, "8-12" → 0–17). */
 export function repChoices(reps) {
   const { max } = parseReps(reps);
   const top = Math.max(10, (max || 5) + 5);
-  return Array.from({ length: top }, (_, i) => i + 1);
+  return Array.from({ length: top + 1 }, (_, i) => i);
 }
 
 // ---- Session lifecycle -----------------------------------------------------------
@@ -76,6 +76,7 @@ export function startSession(dayId, { run = true } = {}) {
       day: clone(day), // snapshot, so plan edits don't disturb a workout in progress
       clock: { acc: 0, start: now, run },
       log: {}, // "block|set|exerciseId" → { r, w }
+      wt: {}, // "block|set|exerciseId" → weight typed for that set (later sets follow it)
       done: {}, // block index → true for warm-up / neck / cardio
     };
   });
@@ -122,6 +123,33 @@ export function loggedReps(b, i, exId, a = A()) {
   return a?.log[key(b, i, exId)]?.r ?? null;
 }
 
+/** Weight planned for one set: the last one you typed for this set or an earlier one, else the working weight. */
+function plannedWeight(b, i, exId, a) {
+  for (let j = i; j >= 0; j--) {
+    const v = a.wt?.[key(b, j, exId)];
+    if (v != null) return v;
+  }
+  return workingWeight(exId, a.unit);
+}
+
+/** Weight for one set as a string in the session's unit ('' if none): what was logged, else what's planned. */
+export function setWeight(b, i, exId, a = A()) {
+  const logged = a.log[key(b, i, exId)];
+  if (logged) return logged.w ? String(logged.w) : '';
+  return plannedWeight(b, i, exId, a);
+}
+
+/** Change the weight for one set. Later sets that you haven't logged or changed follow it; '' goes back to the default. */
+export function setSetWeight(b, i, exId, value) {
+  const a = A();
+  const k = key(b, i, exId);
+  a.wt ??= {};
+  if (value === '') delete a.wt[k];
+  else a.wt[k] = value;
+  if (a.log[k]) a.log[k].w = Number(plannedWeight(b, i, exId, a)) || 0;
+  save();
+}
+
 /** Log (or un-log, if tapped again) the reps for one set. Returns an error message or null. */
 export function logReps(b, i, exId, r) {
   const a = A();
@@ -131,7 +159,7 @@ export function logReps(b, i, exId, r) {
     save();
     return null;
   }
-  const w = workingWeight(exId, a.unit);
+  const w = plannedWeight(b, i, exId, a);
   if (needsWeight(exId) && w === '') return `Enter your ${nameOf(exId)} weight first`;
   a.log[k] = { r, w: Number(w) || 0 };
   save();
@@ -150,7 +178,9 @@ export function swapInSession(b, itemIdx, exId) {
     const a = A();
     const old = a.day.blocks[b].items[itemIdx];
     a.day.blocks[b].items[itemIdx] = exId;
-    for (const k of Object.keys(a.log)) if (k.startsWith(`${b}|`) && k.endsWith(`|${old}`)) delete a.log[k];
+    for (const map of [a.log, a.wt ?? {}]) {
+      for (const k of Object.keys(map)) if (k.startsWith(`${b}|`) && k.endsWith(`|${old}`)) delete map[k];
+    }
   });
 }
 
@@ -173,6 +203,17 @@ export function liftResults(a = A()) {
   return out;
 }
 
+/**
+ * The weight increase a lift earned: every set hit the top of the range, all at one weight.
+ * Returns { from, to } or null.
+ */
+export function earnedIncrease(x, unit) {
+  if (x.verdict.status !== 'up' || !hasWeightBox(x.exId)) return null;
+  const from = x.weights[0];
+  if (!x.weights.every((w) => w === from)) return null;
+  return { from, to: round(from + incFor(x.exId, unit), 0.01) };
+}
+
 /** Save to history, bump working weights where earned, and clear the session. Returns the session id. */
 export function finishSession() {
   const a = A();
@@ -183,16 +224,14 @@ export function finishSession() {
       exerciseId: x.exId,
       slot: x.slot,
       target: { sets: x.sets, reps: x.target },
-      sets: x.reps.map((r, i) => (r ? { w: x.weights[i], r, done: true } : null)).filter(Boolean),
+      sets: x.reps.map((r, i) => (r != null ? { w: x.weights[i], r, done: true } : null)).filter(Boolean),
     }))
     .filter((e) => e.sets.length);
 
   const progression = [];
   for (const x of results) {
-    if (x.verdict.status !== 'up') continue;
-    const top = Math.max(...x.weights);
-    if (!x.weights.every((w) => w === top) || !hasWeightBox(x.exId)) continue;
-    progression.push({ exerciseId: x.exId, from: top, to: round(top + incFor(x.exId, a.unit), 0.01) });
+    const up = earnedIncrease(x, a.unit);
+    if (up) progression.push({ exerciseId: x.exId, ...up });
   }
 
   const extras = {};

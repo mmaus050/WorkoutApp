@@ -19,7 +19,7 @@ Lifts are 3–5 reps. The timeline is 0:00 warm-up and ramp sets (with a primer:
 
 ## Features
 
-- **Day pages** with the hour bar, the warm-up ramp (worked out from your working weight), exercise cards with cues and animated figures, and a row of rep buttons (3 / 4 / 5 / …) for every set.
+- **Day pages** with the hour bar, the warm-up ramp (worked out from your working weight), compact exercise cards with animated figures, and for every set a row of rep buttons (0 / 1 / 2 / … , where 0 is a missed set) and a weight box. Change the weight on any set and the sets after it follow.
 - **Session clock.** Start, pause, resume. It beeps twice (and vibrates) when each set is due, highlights the current set, and can scroll to it. The screen stays awake while it runs. Close the app and your workout is still there when you come back.
 - **Double progression, done for you.** Keep the weight until every set hits the top of the range, then the app moves it up when you finish: +5 lb for bench presses, +10 lb for squats and deadlifts, +2.5–5 lb for weighted pull-ups and dips, the next size for dumbbells and kettlebells.
 - **Summary** with time, sets, reps, volume, the weights moving up next time, and **new personal records**.
