@@ -1,122 +1,438 @@
-// Home screen: pick a day from the plan and start it.
+// The Train page: day tabs, the day's plate-coloured band with its hour bar, and the
+// timed session laid out as a timeline. The same page is the live workout once started.
 
-import { h, icon, openSheet, confirmDialog, fmtAgo, fmtDuration } from '../dom.js';
-import { getState, getExercise } from '../store.js';
-import { nextDayId, daysAgo, weekStart } from '../stats.js';
-import { startWorkout, doneSetCount } from '../workout.js';
+import { h, clear, icon, openSheet, confirmDialog, toast, fmtShortDate, fmtSet } from '../dom.js';
+import { getState, getExercise, update } from '../store.js';
+import { CARDIO, WEEKDAYS } from '../data.js';
+import { schedule, slotLabels, fmtClock, doseText } from '../schedule.js';
+import { figure } from '../figures.js';
+import { lastPerformance } from '../stats.js';
+import * as W from '../workout.js';
+import { pickExercise } from './picker.js';
 
-function lastDone(dayId) {
-  const sessions = getState().sessions.filter((s) => s.dayId === dayId);
-  if (!sessions.length) return null;
-  return Math.max(...sessions.map((s) => s.startedAt));
+// ---- Which day to show ---------------------------------------------------------
+
+export function defaultDay() {
+  const { plan, active } = getState();
+  if (active && plan.days.some((d) => d.id === active.dayId)) return plan.days.find((d) => d.id === active.dayId);
+  const wd = new Date().getDay();
+  for (let i = 0; i < 7; i++) {
+    const d = plan.days.find((x) => x.weekday === (wd + i) % 7);
+    if (d) return d;
+  }
+  return plan.days[0];
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function targetText(item) {
-  const type = getExercise(item.exerciseId).type;
-  return `${item.sets} × ${item.reps}${type === 'time' ? 's' : ''}`;
+function todayLine() {
+  const { plan } = getState();
+  const wd = new Date().getDay();
+  const n = (d) => plan.days.indexOf(d) + 1;
+  const today = plan.days.find((d) => d.weekday === wd);
+  if (today) return `Today is ${WEEKDAYS[wd]}: Day ${n(today)}, ${today.name}.`;
+  const next = defaultDay();
+  if (next && next.weekday != null) return `Today is ${WEEKDAYS[wd]}, a rest day. Next up: Day ${n(next)}, ${next.name}, on ${WEEKDAYS[next.weekday]}.`;
+  return `${plan.days.length} full-body days, each built to fit the hour.`;
 }
 
-export async function begin(dayId) {
+/** Start (or resume) logging on this day, asking before replacing another day's workout. */
+export async function ensureSession(dayId, { run = false } = {}) {
   const { active, plan } = getState();
+  if (active?.dayId === dayId) return true;
   if (active) {
     const day = plan.days.find((d) => d.id === dayId);
-    const ok = await confirmDialog(`“${active.dayName}” is still in progress. Discard it and start ${day ? `“${day.name}”` : 'a new workout'}?`, {
-      title: 'Workout in progress',
-      ok: 'Discard & start',
-      danger: true,
+    const ok = await confirmDialog(`${active.dayName} is still in progress. Discard it and start ${day.name}?`, {
+      title: 'Workout in progress', ok: 'Discard & start', danger: true,
     });
-    if (!ok) return;
+    if (!ok) return false;
   }
-  startWorkout(dayId);
-  location.hash = '#/workout';
+  W.startSession(dayId, { run });
+  return true;
 }
 
-function preview(day) {
+// ---- Page --------------------------------------------------------------------------
+
+/** Plan title, today line, and the day tabs (shared with the Plan page). */
+export function pageHeader(currentId) {
+  const { plan, active } = getState();
+  return h('header', { class: 'top band' },
+    h('div', {},
+      h('h1', { text: plan.name }),
+      h('p', { class: 'today', text: todayLine() }),
+    ),
+    h('nav', { class: 'tabs', 'aria-label': 'Days' },
+      plan.days.map((d, i) =>
+        h('a', { class: 'daytab', href: `#/day/${d.id}`, 'data-plate': d.plate, 'aria-current': d.id === currentId ? 'page' : null },
+          h('b', {}, `Day ${i + 1}`, active?.dayId === d.id ? h('span', { class: 'live-pip', title: 'In progress' }) : null),
+          h('span', { text: [d.weekday != null ? WEEKDAYS[d.weekday].slice(0, 3) : null, d.name].filter(Boolean).join(', ') }),
+        ),
+      ),
+      h('a', { class: 'daytab', href: '#/plan', 'data-plate': 'black', 'aria-current': currentId === 'plan' ? 'page' : null },
+        h('b', { text: 'Plan' }), h('span', { text: 'Rules and progression' })),
+    ),
+  );
+}
+
+export function render(dayId) {
+  const { plan, active } = getState();
+  const base = (dayId && plan.days.find((d) => d.id === dayId)) || defaultDay();
+  if (!base) {
+    return { title: plan.name, body: h('div', { class: 'empty card' }, 'Your plan has no days. Add one on the Plan tab.') };
+  }
+  const live = active?.dayId === base.id ? active : null;
+  const day = live ? live.day : base;
+  const n = plan.days.indexOf(base) + 1;
+  const unit = live ? live.unit : getState().settings.unit;
+  const sched = schedule(day, W.nameOf);
+  const labels = slotLabels(day);
+  const ctx = { day, live, unit, sched, labels, dayId: base.id, n };
+
+  const body = h('div', { class: 'train' },
+    pageHeader(base.id),
+    dayBand(ctx),
+    timeline(ctx),
+  );
+
+  return { bare: true, title: `Day ${n}: ${day.name}`, plate: day.plate, body, dayId: base.id };
+}
+
+function dayBand({ day, sched, n }) {
+  const total = sched.total;
+  const segs = sched.blocks.map((b, i) => {
+    const blk = day.blocks[i];
+    const start = b.cardioStart ?? b.start;
+    const cls = blk.kind === 'lift' ? 'l' : blk.kind === 'cardio' ? 'cd' : 'w';
+    const label = blk.kind === 'lift' ? (blk.items.length > 1 ? 'Superset' : b.label.letter) : blk.kind === 'cardio' ? 'Cardio' : '';
+    return h('span', { class: `sg ${cls}`, style: { width: `${((b.end - start) / total) * 100}%` }, text: label });
+  });
+  const tickTimes = [0];
+  sched.blocks.forEach((b, i) => {
+    const k = day.blocks[i].kind;
+    if (k === 'lift' || k === 'cardio') tickTimes.push(b.cardioStart ?? b.start);
+  });
+  tickTimes.push(total);
+  const ticks = [...new Set(tickTimes)].map((t, i) =>
+    h('span', { class: i === 1 ? 'wide' : null, style: { left: `${(t / total) * 100}%` }, text: fmtClock(t) }));
+  const dow = day.weekday != null ? `${WEEKDAYS[day.weekday]}. ` : '';
+  const mins = Math.round(total / 60);
+  return h('section', { class: 'dband band', 'data-plate': day.plate },
+    h('h2', { text: `Day ${n}: ${day.name}` }),
+    h('p', { text: `${dow}Full body${day.lean ? `, leaning on ${day.lean}` : ''}.${mins !== 60 ? ` ${mins} minutes.` : ''}` }),
+    h('div', { class: 'hour' },
+      h('div', { class: 'hbar' }, segs, h('i', { class: 'ph', id: 'ph', hidden: true })),
+      h('div', { class: 'ticks' }, ticks),
+    ),
+  );
+}
+
+function step(id, time, len, ...inner) {
+  return h('li', { class: 'step', id: `st-${id}` },
+    h('div', { class: 'when' }, h('span', { class: 't', text: time }), h('span', { class: 'len', text: len })),
+    h('div', { class: 'what' }, ...inner),
+  );
+}
+
+function timeline(ctx) {
+  const { day, sched } = ctx;
+  const ol = h('ol', { class: 'tl' });
+  day.blocks.forEach((blk, b) => {
+    const s = sched.blocks[b];
+    if (blk.kind === 'warmup') ol.append(step(b, fmtClock(s.start), `${blk.minutes ?? 5} min`, ...warmStep(ctx, blk)));
+    if (blk.kind === 'lift') ol.append(step(b, fmtClock(s.start), `${blk.sets} ${blk.items.length > 1 ? 'rounds' : 'sets'}`, ...liftStep(ctx, blk, b)));
+    if (blk.kind === 'neck') ol.append(step(b, fmtClock(s.start), `${blk.seconds ?? 90} sec`, ...neckStep(ctx, blk, b)));
+    if (blk.kind === 'cardio') ol.append(step(b, fmtClock(s.cardioStart), `${Math.round((s.end - s.cardioStart) / 60)} min`, ...cardioStep(ctx, blk, b)));
+  });
+  ol.append(step(day.blocks.length, fmtClock(sched.total), '', ...doneStep(ctx)));
+  return ol;
+}
+
+// ---- Exercise card -------------------------------------------------------------
+
+const WEIGHT_LABEL = { bb: 'Working weight', bw: 'Added weight', db: 'Each dumbbell', kb: 'Kettlebell' };
+
+function lastTimeText(exId, unit) {
+  const last = lastPerformance(getState().sessions, exId);
+  if (!last) return null;
+  const type = getExercise(exId).type;
+  const sameW = last.sets.every((s) => s.w === last.sets[0].w);
+  const u = last.unit;
+  const txt = sameW && last.sets[0].w
+    ? `${last.sets[0].w} ${u} × ${last.sets.map((s) => s.r).join(' ')}`
+    : last.sets.map((s) => fmtSet(s, type, u)).join(', ');
+  return `Last time (${fmtShortDate(last.date)}): ${txt}`;
+}
+
+function exCard(ctx, exId, tag, dose, { b = null, itemIdx = null, onWeight } = {}) {
+  const ex = getExercise(exId);
+  const fig = ex.fig ? figure(ex.fig, ex.name) : null;
+  const info = h('div', { class: 'info' },
+    h('h4', {}, !fig && tag ? h('span', { class: 'tag inline', text: tag }) : null, ex.name),
+    h('p', { class: 'dose', text: dose }),
+    ex.cues?.length ? h('ul', {}, ex.cues.map((c) => h('li', { text: c }))) : null,
+  );
+  if (b != null && W.hasWeightBox(exId)) {
+    const input = h('input', {
+      type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '0',
+      value: W.workingWeight(exId, ctx.unit), 'aria-label': `${ex.name} ${WEIGHT_LABEL[ex.kind] ?? 'weight'} (${ctx.unit})`,
+      oninput: (e) => {
+        const v = e.target.value.replace(',', '.').replace(/[^\d.]/g, '');
+        if (v !== e.target.value) e.target.value = v;
+        W.setWorkingWeight(exId, v, ctx.unit);
+        onWeight?.();
+      },
+      onfocus: (e) => e.target.select(),
+    });
+    info.append(h('label', { class: 'wt' }, WEIGHT_LABEL[ex.kind] ?? 'Weight', input, h('span', { text: ctx.unit })));
+  }
+  const last = b != null ? lastTimeText(exId, ctx.unit) : null;
+  if (last || (b != null && ctx.live)) {
+    info.append(h('p', { class: 'last' },
+      last ?? '',
+      ctx.live && itemIdx != null
+        ? h('button', { type: 'button', class: 'linkish', onclick: () => pickExercise({ title: `Swap ${ex.name}`, onPick: (id) => W.swapInSession(b, itemIdx, id) }) }, icon('swap', 14), 'Swap')
+        : null,
+    ));
+  }
+  return h('article', { class: 'ex' },
+    h('div', { class: 'exin' + (fig ? '' : ' nofig') },
+      fig ? h('div', { class: 'pic' }, fig, tag ? h('span', { class: 'tag', text: tag }) : null) : null,
+      info,
+    ),
+  );
+}
+
+// ---- Steps -----------------------------------------------------------------------
+
+function warmStep(ctx, blk) {
+  const first = ctx.day.blocks.find((x) => x.kind === 'lift');
+  const a1 = first?.items[0];
+  const a2 = first?.items[1];
+  const rampBody = h('tbody');
+  const hint = h('p', { class: 'hint' });
+  const drawRamp = () => {
+    clear(rampBody);
+    if (!a1) return;
+    for (const r of W.rampSets(a1, ctx.unit)) {
+      rampBody.append(h('tr', {}, h('td', { text: r.label }), h('td', { class: 'r', text: `× ${r.reps}` }), h('td', { class: 'r', text: r.weight })));
+    }
+    const w = W.workingWeight(a1, ctx.unit);
+    hint.textContent = w ? `Based on ${w} ${ctx.unit} for ${W.nameOf(a1)}.` : `Enter your ${W.nameOf(a1)} working weight in the superset below to fill these in.`;
+  };
+  drawRamp();
+  ctx.redrawRamp = drawRamp;
+  return [
+    h('h3', { text: 'Warm-up' }),
+    h('div', { class: 'warm' },
+      h('div', {},
+        h('dl', { class: 'wsteps' },
+          h('dt', { text: '0:00–1:00' }), h('dd', { text: 'Jump rope, bike, or jumping jacks.' }),
+          h('dt', { text: `1:00–${fmtClock((blk.minutes ?? 5) * 60)}` }),
+          h('dd', { text: a1 ? `Ramp up to your ${W.nameOf(a1)} working weight.${a2 ? ` Slip a few easy reps of ${W.nameOf(a2)} in between.` : ''}` : 'Easy movement and mobility.' }),
+        ),
+        a1 ? h('table', { class: 'ramp' },
+          h('thead', {}, h('tr', {}, h('th', { text: 'Ramp set' }), h('th', { class: 'r', text: 'Reps' }), h('th', { class: 'r', text: 'Weight' }))),
+          rampBody) : null,
+        a1 ? hint : null,
+      ),
+      blk.primer ? exCard(ctx, blk.primer, 'Primer', '3 × 3 in the gaps between ramp sets') : null,
+    ),
+  ];
+}
+
+function liftStep(ctx, blk, b) {
+  const labels = ctx.labels[b];
+  const sets = ctx.sched.blocks[b].sets;
+  const superset = blk.items.length > 1;
+  const restText = fmtClock((blk.every || 240) - 45);
+  const onWeight = (exId) => () => {
+    if (b === ctx.day.blocks.findIndex((x) => x.kind === 'lift') && exId === blk.items[0]) ctx.redrawRamp?.();
+    ctx.redrawProg?.();
+  };
+  const cards = blk.items.map((exId, k) =>
+    exCard(ctx, exId, labels.items[k], doseText(blk.sets, blk.reps, getExercise(exId).per), { b, itemIdx: k, onWeight: onWeight(exId) }));
+
+  const rows = h('div', { class: 'sets' });
+  const choices = W.repChoices(blk.reps);
+  sets.forEach((t, i) => {
+    rows.append(
+      h('div', { class: 'set', id: `row-${b}-${i}` },
+        h('div', { class: 'st' }, h('b', { class: 't', text: fmtClock(t) }), h('span', { class: 'n', text: `${superset ? 'Round' : 'Set'} ${i + 1}` })),
+        h('div', { class: 'lifts' }, blk.items.map((exId, k) => repGroup(ctx, b, i, exId, labels.items[k], choices))),
+      ),
+    );
+  });
+
+  const title = superset ? `Superset: ${blk.items.map(W.nameOf).join(' + ')}` : `${labels.letter}: ${W.nameOf(blk.items[0])}`;
+  const how = superset
+    ? `A new round every ${fmtClock(blk.every || 240)}. Do ${labels.items[0]}, walk over, do ${labels.items[1]} right away, then rest until the next round. Each lift gets about ${restText} of rest.`
+    : `One set every ${fmtClock(blk.every || 240)}, about ${restText} of rest between sets. Tap the reps you get.`;
+  return [
+    h('h3', { text: title }),
+    h('p', { class: 'how', text: how }),
+    superset ? h('div', { class: 'pair' }, cards) : cards[0],
+    rows,
+  ];
+}
+
+function repGroup(ctx, b, i, exId, label, choices) {
+  const group = h('div', { class: 'rp', role: 'group', 'aria-label': `${label} reps, ${i + 1}` });
+  const draw = () => {
+    clear(group);
+    const got = ctx.live ? W.loggedReps(b, i, exId, ctx.live) : null;
+    for (const v of choices) {
+      group.append(h('button', { type: 'button', 'aria-pressed': String(got === v), 'aria-label': `${label} ${v} reps`, onclick: () => tap(v) }, String(v)));
+    }
+    const other = got != null && !choices.includes(got);
+    group.append(h('button', {
+      type: 'button', class: 'other', 'aria-pressed': String(other), 'aria-label': `${label} other rep count`,
+      onclick: () => askReps(label, (v) => tap(v)),
+    }, other ? String(got) : '…'));
+  };
+  const tap = async (v) => {
+    if (!ctx.live) {
+      if (!(await ensureSession(ctx.dayId))) return;
+      const err = W.logReps(b, i, exId, v);
+      if (err) toast(err);
+      update(() => {});
+      return;
+    }
+    const err = W.logReps(b, i, exId, v);
+    if (err) {
+      toast(err);
+      document.querySelector(`input[aria-label^="${CSS.escape(W.nameOf(exId))}"]`)?.focus();
+      return;
+    }
+    draw();
+    ctx.redrawProg?.();
+  };
+  draw();
+  return h('div', { class: 'lift' }, h('span', { text: label }), group);
+}
+
+function askReps(label, onDone) {
+  const input = h('input', { class: 'input', inputmode: 'numeric', pattern: '[0-9]*', placeholder: 'Reps', 'aria-label': 'Reps' });
   let close;
-  close = openSheet(
-    day.name,
-    h('div', { class: 'stack' },
-      day.focus ? h('div', {}, h('span', { class: 'pill pill-accent', text: day.focus })) : null,
-      h('div', { class: 'list' },
-        day.exercises.map((item, i) =>
-          h('div', { class: 'list-item' },
-            h('span', { class: 'status-dot', text: String(i + 1) }),
-            h('div', { class: 'grow', text: getExercise(item.exerciseId).name }),
-            h('span', { class: 'muted small tnum', text: targetText(item) }),
-          ),
-        ),
-      ),
-      h('button', { class: 'btn btn-primary btn-lg', onclick: () => { close(); begin(day.id); } }, icon('play'), `Start ${day.name}`),
-      h('a', { class: 'btn btn-ghost', href: `#/plan/${day.id}`, onclick: () => close() }, icon('edit'), 'Edit this day'),
-    ),
-  );
+  const save_ = () => {
+    const v = Number(input.value.replace(/\D/g, ''));
+    if (!v) return toast('Enter a number of reps');
+    close();
+    onDone(v);
+  };
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && save_());
+  close = openSheet(`${label}: reps for this set`, h('div', { class: 'stack' },
+    input,
+    h('button', { class: 'btn btn-primary', onclick: save_ }, 'Log set'),
+  ));
+  setTimeout(() => input.focus(), 50);
 }
 
-export function render() {
-  const { plan, sessions, active } = getState();
-  const nextId = nextDayId(plan, sessions);
-  const next = plan.days.find((d) => d.id === nextId);
-  const thisWeek = sessions.filter((s) => s.startedAt >= weekStart(Date.now())).length;
-
-  const body = h('div', { class: 'stack-lg' });
-
-  if (active) {
-    body.append(
-      h('a', { class: 'banner', href: '#/workout', style: { color: 'inherit', textDecoration: 'none' } },
-        h('div', { class: 'grow' },
-          h('strong', { text: `${active.dayName} in progress` }),
-          h('div', { class: 'small muted', text: `${fmtDuration(Date.now() - active.startedAt)} · ${plural(doneSetCount(), 'set')} done` }),
-        ),
-        h('span', { class: 'btn btn-good btn-sm' }, 'Resume'),
-      ),
-    );
-  }
-
-  if (next) {
-    const last = lastDone(next.id);
-    body.append(
-      h('section', { class: 'card hero-next stack' },
-        h('div', { class: 'row between' },
-          h('span', { class: 'section-title', style: { margin: 0 }, text: 'Up next' }),
-          h('span', { class: 'small muted', text: last ? `Last done ${fmtAgo(daysAgo(last))}` : 'Not done yet' }),
-        ),
-        h('div', {},
-          h('h2', { style: { fontSize: '1.5rem' }, text: next.name }),
-          next.focus ? h('div', { class: 'muted', text: next.focus }) : null,
-        ),
-        h('div', { class: 'day-ex', text: next.exercises.map((i) => getExercise(i.exerciseId).name).join(' · ') }),
-        h('button', { class: 'btn btn-primary btn-lg btn-block', onclick: () => begin(next.id) }, icon('play'), `Start ${next.name}`),
-      ),
-    );
-  }
-
-  body.append(
-    h('div', { class: 'stack' },
-      h('div', { class: 'row between' },
-        h('h2', { class: 'section-title', text: 'Your plan' }),
-        h('span', { class: 'small muted', text: `${thisWeek} workout${thisWeek === 1 ? '' : 's'} this week` }),
-      ),
-      plan.days.length
-        ? plan.days.map((day, i) => {
-            const last = lastDone(day.id);
-            return h('button', { class: 'card card-btn day-card', onclick: () => preview(day) },
-              h('span', { class: 'day-num', text: String(i + 1) }),
-              h('div', { class: 'grow' },
-                h('div', { class: 'row' },
-                  h('strong', { text: day.name }),
-                  day.focus ? h('span', { class: 'pill', text: day.focus }) : null,
-                ),
-                h('div', { class: 'day-ex', text: `${day.exercises.length} exercises · ${last ? fmtAgo(daysAgo(last)) : 'not done yet'}` }),
-              ),
-              icon('right'),
-            );
-          })
-        : h('div', { class: 'card empty' }, 'Your plan has no days yet. Add some on the Plan tab.'),
-      h('button', { class: 'btn btn-ghost', onclick: () => begin(null) }, icon('plus'), 'Start an empty workout'),
-    ),
-  );
-
-  return { title: 'Train', sub: plan.name, body };
+function doneToggle(ctx, b, label) {
+  if (!ctx.live) return null;
+  const btn = h('button', { type: 'button', class: 'clr', 'aria-pressed': String(!!ctx.live.done[b]) });
+  const draw = () => {
+    const on = !!ctx.live.done[b];
+    btn.setAttribute('aria-pressed', String(on));
+    clear(btn).append(icon('check', 18), on ? `${label} done` : `Mark ${label.toLowerCase()} done`);
+  };
+  btn.addEventListener('click', () => { W.toggleDone(b); draw(); });
+  draw();
+  return btn;
 }
+
+function neckStep(ctx, blk, b) {
+  return [
+    h('h3', { text: 'Neck' }),
+    h('p', { class: 'how', text: 'The one exception to the 3–5 rep rule: the neck is small and easy to tweak, so it gets holds and slow sets. Never bridge on your head or jerk the weight.' }),
+    exCard(ctx, blk.item, '', `${blk.seconds ?? 90} seconds`),
+    doneToggle(ctx, b, 'Neck'),
+  ];
+}
+
+function cardioStep(ctx, blk, b) {
+  const c = CARDIO[blk.type] ?? CARDIO.z2;
+  const kinds = [...new Set(c.blocks.map((x) => x[1]))];
+  const KN = { e: 'Easy', z: 'Steady', h: 'Hard', s: 'All-out' };
+  const H = { e: '28%', z: '52%', h: '82%', s: '100%' };
+  const start = ctx.sched.blocks[b].cardioStart;
+  const total = c.blocks.reduce((n, x) => n + x[0], 0);
+  const axis = Array.from({ length: 5 }, (_, i) => h('span', { text: fmtClock(start + (total * i) / 4) }));
+  return [
+    h('h3', { text: `Cardio: ${c.name}` }),
+    h('p', { class: 'how', text: c.how }),
+    h('div', { class: 'key' }, kinds.map((k) => h('span', {}, h('i', { class: k }), KN[k]))),
+    h('div', { class: 'prof', role: 'img', 'aria-label': `Effort over the ${Math.round(total / 60)} minutes` },
+      c.blocks.map(([sec, k]) => h('span', { class: `pb ${k}`, style: { '--h': H[k], '--d': String(sec) } }))),
+    h('div', { class: 'pax' }, axis),
+    h('ul', {}, c.cues.map((x) => h('li', { text: x }))),
+    doneToggle(ctx, b, 'Cardio'),
+  ];
+}
+
+function doneStep(ctx) {
+  const box = h('div', { class: 'prog' });
+  const draw = () => {
+    clear(box);
+    if (!ctx.live) {
+      box.append(h('p', { class: 'how', text: 'Press Start, then tap the reps you get. Your progression notes for next time show up here.' }));
+      return;
+    }
+    for (const x of W.liftResults(ctx.live)) {
+      const w = W.workingWeight(x.exId, ctx.unit);
+      const inc = W.incFor(x.exId, ctx.unit);
+      let vd;
+      let up = false;
+      if (x.verdict.status === 'incomplete') vd = `${x.verdict.logged} of ${x.sets} sets logged`;
+      else if (x.verdict.status === 'up') {
+        up = true;
+        vd = W.hasWeightBox(x.exId) && inc
+          ? `All ${x.reps[0]}s. Add ${inc} ${ctx.unit} next time${w !== '' ? ` (${w} → ${Number(w) + inc} ${ctx.unit})` : ''}.`
+          : 'All reps hit. Make it harder next time.';
+      } else vd = `Same weight next time${w !== '' ? ` (${w} ${ctx.unit})` : ''}, and beat these reps.`;
+      box.append(h('div', { class: 'pr' },
+        h('b', { text: `${x.slot}: ${W.nameOf(x.exId)}` }),
+        h('span', { class: 'rr', text: x.reps.map((r) => r ?? '–').join(' ') }),
+        h('span', { class: 'vd' + (up ? ' up' : ''), text: vd }),
+      ));
+    }
+  };
+  draw();
+  ctx.redrawProg = draw;
+  return [
+    h('h3', { text: 'Done' }),
+    ctx.live ? h('p', { class: 'how', text: 'Here’s what to do next session, based on the reps you tapped. Finishing saves the workout and moves up any weights you earned.' }) : null,
+    box,
+    ctx.live ? h('div', { class: 'row wrap', style: { marginTop: '14px' } },
+      h('button', { type: 'button', class: 'go-btn', onclick: () => finishFlow() }, icon('check'), 'Finish & save'),
+      h('button', { type: 'button', class: 'clr', onclick: () => discardFlow() }, 'Discard'),
+    ) : null,
+  ];
+}
+
+// ---- Finish / discard (also used by the clock bar menu) ----------------------------
+
+export async function finishFlow() {
+  const a = getState().active;
+  if (!a) return;
+  const n = W.loggedSetCount(a);
+  if (!n) {
+    if (await confirmDialog('You haven’t logged any sets yet. Discard this workout instead?', { title: 'Nothing logged', ok: 'Discard', danger: true })) {
+      W.discardSession();
+    }
+    return;
+  }
+  const missing = W.liftResults(a).reduce((m, x) => m + x.reps.filter((r) => r == null).length, 0);
+  const ok = await confirmDialog(
+    missing ? `${missing} set${missing === 1 ? '' : 's'} have no reps logged and won’t be saved.` : 'Saves this workout to your history and moves up any weights you earned.',
+    { title: 'Finish workout?', ok: 'Finish & save' },
+  );
+  if (!ok) return;
+  location.hash = `#/summary/${a.id}`;
+  W.finishSession();
+}
+
+export async function discardFlow() {
+  if (!getState().active) return;
+  if (await confirmDialog('Everything logged in this workout will be lost.', { title: 'Discard workout?', ok: 'Discard', danger: true })) {
+    W.discardSession();
+  }
+}
+

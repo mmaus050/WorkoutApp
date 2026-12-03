@@ -1,6 +1,6 @@
 // Settings, backup / restore, and data export.
 
-import { h, icon, confirmDialog, toast, fmtClock, fmtDate } from '../dom.js';
+import { h, icon, confirmDialog, toast, fmtDate } from '../dom.js';
 import { getState, update, replaceState, resetAll, getExercise } from '../store.js';
 import { DEFAULT_PLAN } from '../data.js';
 
@@ -95,11 +95,9 @@ export function render() {
       h('div', { class: 'field' }, h('span', { text: 'Weight unit' }),
         seg([['lb', 'Pounds (lb)'], ['kg', 'Kilograms (kg)']], st.unit, (v) => set('unit', v), 'Weight unit')),
       h('p', { class: 'small muted', text: 'Past workouts keep the unit they were logged in and are converted for charts.' }),
-      h('label', { class: 'field' }, h('span', { text: 'Default rest between sets' }),
-        h('select', { class: 'input', onchange: (e) => set('defaultRest', Number(e.target.value)) },
-          [30, 45, 60, 75, 90, 120, 150, 180, 240, 300].map((s) => h('option', { value: s, selected: s === st.defaultRest, text: fmtClock(s) })))),
-      toggle('Rest timer sound', 'Beeps when rest is over (phone must not be on silent).', st.sound, (v) => set('sound', v)),
-      toggle('Keep screen on', 'Stops the screen from sleeping during a workout.', st.keepAwake, (v) => set('keepAwake', v)),
+      toggle('Beep when each set is due', 'Two beeps for each set, three when the hour is up. Your phone must not be on silent.', st.sound, (v) => set('sound', v)),
+      toggle('Scroll to the current set', 'Jumps the page to the set that’s due when the clock beeps.', st.autoScroll, (v) => set('autoScroll', v)),
+      toggle('Keep screen on', 'Stops the screen from sleeping while the session clock runs.', st.keepAwake, (v) => set('keepAwake', v)),
     ),
     h('section', { class: 'card stack' },
       h('h2', { text: 'Appearance' }),
@@ -117,7 +115,7 @@ export function render() {
       h('button', {
         class: 'btn',
         onclick: async () => {
-          if (!(await confirmDialog('Your plan goes back to the original 4-day plan. History is kept.', { title: 'Reset plan?', ok: 'Reset plan', danger: true }))) return;
+          if (!(await confirmDialog('Your plan goes back to the 4-day Strength & Power Plan. Your history and working weights are kept.', { title: 'Reset plan?', ok: 'Reset plan', danger: true }))) return;
           update((s) => { s.plan = JSON.parse(JSON.stringify(DEFAULT_PLAN)); });
           toast('Plan reset');
         },

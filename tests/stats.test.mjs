@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   e1rm, parseReps, exerciseHistory, personalRecords, lastPerformance,
-  suggestWeight, sessionSummary, sessionPRs, weeklyTotals, weekStreak, nextDayId, convert,
+  suggestWeight, sessionSummary, sessionPRs, weeklyTotals, weekStreak, nextDayId, convert, progressVerdict,
 } from '../app/js/stats.js';
 import { EXERCISES, DEFAULT_PLAN } from '../app/js/data.js';
 
@@ -17,7 +17,7 @@ const sess = (id, start, unit, entries, dayId = 'day1') => ({
 test('library has the plan exercises plus at least 10 more', () => {
   const ids = new Set(EXERCISES.map((e) => e.id));
   assert.equal(ids.size, EXERCISES.length, 'exercise ids are unique');
-  const planIds = new Set(DEFAULT_PLAN.days.flatMap((d) => d.exercises.map((x) => x.exerciseId)));
+  const planIds = new Set(DEFAULT_PLAN.days.flatMap((d) => d.blocks.flatMap((b) => b.items ?? [b.item ?? b.primer].filter(Boolean))));
   for (const id of planIds) assert.ok(ids.has(id), `plan exercise ${id} exists in library`);
   assert.ok(ids.size - planIds.size >= 10, `extra exercises: ${ids.size - planIds.size}`);
 });
@@ -75,6 +75,9 @@ test('session PRs compare against earlier sessions only', () => {
   const types = { bench_press: 'weight', pull_up: 'bodyweight', deadlift: 'weight' };
   const prs = sessionPRs(sessions[1], sessions, (id) => types[id]);
   assert.deepEqual(prs.map((p) => [p.exerciseId, p.kind, p.value]), [['bench_press', 'weight', 140], ['pull_up', 'reps', 10]]);
+  // Weighted pull-ups: more added weight is a PR even with fewer reps.
+  const weighted = [sess('x', t0, 'lb', [['pull_up', [[10, 5]]]]), sess('y', t0 + DAY, 'lb', [['pull_up', [[15, 4]]]])];
+  assert.deepEqual(sessionPRs(weighted[1], weighted, (id) => types[id]).map((p) => [p.kind, p.value]), [['weight', 15]]);
   assert.deepEqual(sessionPRs(sessions[0], sessions, (id) => types[id]), []);
 });
 
@@ -92,4 +95,18 @@ test('weekly totals, streaks and next day', () => {
   assert.equal(weekStreak(sessions, now + 14 * DAY), 0);
   assert.equal(nextDayId(DEFAULT_PLAN, sessions), 'day4');
   assert.equal(nextDayId(DEFAULT_PLAN, []), 'day1');
+});
+
+test('double progression verdict', () => {
+  assert.deepEqual(progressVerdict([5, 5, 5, 5], 4, '3-5'), { status: 'up', logged: 4, sets: 4 });
+  assert.equal(progressVerdict([5, 5, 4, 5], 4, '3-5').status, 'same');
+  assert.equal(progressVerdict([5, null, 5], 3, '3-5').status, 'incomplete');
+  assert.equal(progressVerdict([5, 5, 5], 3, '5').status, 'up');
+});
+
+test('session duration prefers the paused-aware clock time', () => {
+  const s = sess('a', t0, 'lb', [['bench_press', [[135, 5]]]]);
+  s.durationMs = 3600000;
+  s.finishedAt = t0 + 2 * 3600000;
+  assert.equal(sessionSummary(s).durationMs, 3600000);
 });

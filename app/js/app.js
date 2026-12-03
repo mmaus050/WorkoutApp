@@ -1,10 +1,11 @@
-// Entry point: routing, tab bar, theme, rest timer bar, wake lock, service worker.
+// Entry point: routing, tab bar, theme, the session clock bar, wake lock, service worker.
 
-import { h, clear, icon, fmtClock } from './dom.js';
-import { getState, subscribe, requestPersistence } from './store.js';
-import { adjustRest, clearRest } from './workout.js';
+import { h, clear, icon, openSheet } from './dom.js';
+import { getState, subscribe, requestPersistence, update } from './store.js';
+import { schedule, currentEvent, fmtClock } from './schedule.js';
+import * as W from './workout.js';
 import * as train from './views/train.js';
-import * as session from './views/session.js';
+import * as summary from './views/summary.js';
 import * as historyView from './views/history.js';
 import * as progress from './views/progress.js';
 import * as plan from './views/plan.js';
@@ -12,8 +13,8 @@ import * as settings from './views/settings.js';
 
 const ROUTES = [
   { re: /^\/?$/, view: train, tab: 'train' },
-  { re: /^\/workout$/, view: session, tab: 'train' },
-  { re: /^\/summary\/([\w-]+)$/, view: session.summary, tab: 'train' },
+  { re: /^\/day\/([\w-]+)$/, view: train, tab: 'train' },
+  { re: /^\/summary\/([\w-]+)$/, view: summary, tab: 'train' },
   { re: /^\/history$/, view: historyView, tab: 'history' },
   { re: /^\/history\/([\w-]+)$/, view: historyView.detail, tab: 'history' },
   { re: /^\/progress(?:\/([\w-]+))?$/, view: progress, tab: 'progress' },
@@ -33,17 +34,9 @@ const TABS = [
 const topbar = document.getElementById('topbar');
 const viewEl = document.getElementById('view');
 const tabbar = document.getElementById('tabbar');
-const restRoot = document.getElementById('restbar-root');
 
-let current = null; // { route, params, path }
+let current = null; // { route, params, path, out }
 let cleanup = null;
-
-export function navigate(path, { replace = false } = {}) {
-  const hash = '#' + path;
-  if (replace) history.replaceState(null, '', hash);
-  else if (location.hash !== hash) location.hash = hash;
-  render();
-}
 
 function parse() {
   const path = decodeURIComponent(location.hash.replace(/^#/, '')) || '/';
@@ -60,30 +53,32 @@ function render({ keepScroll = false } = {}) {
   const y = window.scrollY;
   cleanup?.();
   cleanup = null;
-  current = next;
-
-  // The workout screen only exists while a workout is running.
-  if (next.route.view === session && !getState().active) return navigate('/', { replace: true });
 
   const out = next.route.view.render(...next.params);
+  current = { ...next, out };
+  topbar.hidden = !!out.bare;
+  viewEl.classList.toggle('bare', !!out.bare);
   clear(topbar);
-  topbar.append(
-    ...[
-      out.back ? h('a', { class: 'icon-btn', href: out.back, 'aria-label': 'Back' }, icon('left', 24)) : null,
-      h('div', { class: 'grow' },
-        h('h1', { text: out.title }),
-        out.sub ? h('div', { class: 'sub' }, out.sub) : null,
-      ),
-      ...(out.actions ?? []),
-    ].filter(Boolean),
-  );
+  if (!out.bare) {
+    topbar.append(
+      ...[
+        out.back ? h('a', { class: 'icon-btn', href: out.back, 'aria-label': 'Back' }, icon('left', 24)) : null,
+        h('div', { class: 'grow' },
+          h('h1', { text: out.title }),
+          out.sub ? h('div', { class: 'sub' }, out.sub) : null,
+        ),
+        ...(out.actions ?? []),
+      ].filter(Boolean),
+    );
+  }
   clear(viewEl).append(out.body);
   cleanup = out.cleanup ?? null;
+  document.body.dataset.plate = out.plate ?? getState().active?.plate ?? 'black';
   renderTabs(next.route.tab);
-  renderRestBar();
-  document.title = out.title === 'Lift Log' ? 'Lift Log' : `${out.title} · Lift Log`;
+  document.title = out.title ? `${out.title} · Lift Log` : 'Lift Log';
   if (samePage && keepScroll) window.scrollTo(0, y);
   else if (!samePage) window.scrollTo(0, 0);
+  tick();
   updateWakeLock();
 }
 
@@ -91,9 +86,8 @@ function renderTabs(activeTab) {
   clear(tabbar);
   const live = !!getState().active;
   for (const t of TABS) {
-    const href = t.id === 'train' && live ? '#/workout' : t.href;
     tabbar.append(
-      h('a', { class: 'tab', href, 'aria-current': t.id === activeTab ? 'page' : null },
+      h('a', { class: 'tab', href: t.href, 'aria-current': t.id === activeTab ? 'page' : null },
         icon(t.icon, 24),
         h('span', { text: t.label }),
         t.id === 'train' && live ? h('span', { class: 'live-dot', title: 'Workout in progress' }) : null,
@@ -105,21 +99,18 @@ function renderTabs(activeTab) {
 // ---- Theme -------------------------------------------------------------------
 
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
-export function applyTheme() {
+function applyTheme() {
   const pref = getState().settings.theme;
   const dark = pref === 'dark' || (pref === 'auto' && darkQuery.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0b0b0b' : '#f4f4f4');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#131416' : '#ffffff');
 }
 darkQuery.addEventListener?.('change', applyTheme);
 
-// ---- Rest timer bar (global so it survives tab switches) ---------------------
+// ---- Sound -------------------------------------------------------------------
 
-let restDoneUntil = 0;
-let restSignalled = null;
 let audioCtx = null;
-
-export function unlockAudio() {
+function unlockAudio() {
   try {
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -129,92 +120,152 @@ export function unlockAudio() {
 }
 document.addEventListener('pointerdown', unlockAudio, { capture: true });
 
-function beep() {
+function beep(n) {
   if (!getState().settings.sound || !audioCtx) return;
-  const t = audioCtx.currentTime;
-  [0, 0.22, 0.44].forEach((offset, i) => {
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.frequency.value = i === 2 ? 1320 : 880;
-    gain.gain.setValueAtTime(0.0001, t + offset);
-    gain.gain.exponentialRampToValueAtTime(0.4, t + offset + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + offset + 0.18);
-    osc.connect(gain).connect(audioCtx.destination);
-    osc.start(t + offset);
-    osc.stop(t + offset + 0.2);
-  });
+  try {
+    const t0 = audioCtx.currentTime;
+    for (let i = 0; i < n; i++) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      const s = t0 + i * 0.22;
+      o.frequency.value = 880;
+      o.connect(g).connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001, s);
+      g.gain.exponentialRampToValueAtTime(0.35, s + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + 0.16);
+      o.start(s);
+      o.stop(s + 0.18);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
-function renderRestBar() {
-  const a = getState().active;
-  const now = Date.now();
-  const showDone = now < restDoneUntil;
-  clear(restRoot);
-  viewEl.classList.toggle('has-restbar', !!(a?.restEndsAt || showDone));
-  if (!a) return;
-  if (!a.restEndsAt && !showDone) return;
+// ---- Clock bar ---------------------------------------------------------------
 
-  if (showDone && !a.restEndsAt) {
-    restRoot.append(
-      h('div', { class: 'restbar done', role: 'status', 'aria-live': 'assertive' },
-        h('div', { class: 'restbar-inner' },
-          icon('timer', 24),
-          h('strong', { class: 'grow', text: 'Rest over — next set!' }),
-          h('button', { class: 'btn btn-sm', onclick: () => { restDoneUntil = 0; renderRestBar(); } }, 'OK'),
-        ),
-      ),
-    );
+const go = h('button', { type: 'button', class: 'go', id: 'go' }, 'Start');
+const clk = h('div', { class: 'clock', id: 'clk', role: 'timer', 'aria-label': 'Session clock' }, '0:00');
+const nowEl = h('span', { id: 'now' });
+const nxtEl = h('span', { id: 'nxt' });
+const find = h('button', { type: 'button', class: 'nn', id: 'find', title: 'Scroll to the current set' }, nowEl, nxtEl);
+const menuBtn = h('button', { type: 'button', class: 'sm', 'aria-label': 'Workout options' }, icon('more', 22));
+const bar = h('div', { class: 'bar', id: 'bar', hidden: true }, go, clk, find, menuBtn);
+document.getElementById('clockbar-root').append(bar);
+
+/** The session the bar is about: the live one, or the day on screen. */
+function barContext() {
+  const a = getState().active;
+  if (a) return { a, day: a.day, sched: W.sessionSchedule(a) };
+  const dayId = current?.out.dayId;
+  const day = dayId && getState().plan.days.find((d) => d.id === dayId);
+  return day ? { a: null, day, sched: schedule(day, W.nameOf) } : null;
+}
+
+go.addEventListener('click', async () => {
+  unlockAudio();
+  const a = getState().active;
+  if (!a) {
+    const dayId = current?.out.dayId;
+    if (dayId && (await train.ensureSession(dayId, { run: true }))) beep(1);
     return;
   }
+  const e = W.clockMs(a) / 1000;
+  if (!a.clock.run && e >= W.sessionSchedule(a).total) return;
+  if (!a.clock.run && e === 0) beep(1);
+  W.toggleClock();
+});
 
-  const left = Math.max(0, (a.restEndsAt - now) / 1000);
-  restRoot.append(
-    h('div', { class: 'restbar', role: 'timer', 'aria-label': 'Rest timer' },
-      h('div', { class: 'restbar-inner' },
-        h('div', { class: 'restbar-fill', id: 'rest-fill', style: { width: `${(1 - left / (a.restTotal || 1)) * 100}%` } }),
-        h('div', { class: 'grow' },
-          h('div', { class: 'small muted', text: 'Rest' }),
-          h('div', { class: 'rest-time', id: 'rest-time', text: fmtClock(left) }),
-        ),
-        h('button', { class: 'btn btn-sm', 'aria-label': 'Subtract 15 seconds', onclick: () => adjustRest(-15) }, '−15'),
-        h('button', { class: 'btn btn-sm', 'aria-label': 'Add 15 seconds', onclick: () => adjustRest(15) }, '+15'),
-        h('button', { class: 'btn btn-sm btn-primary', onclick: () => clearRest() }, 'Skip'),
-      ),
-    ),
+find.addEventListener('click', () => {
+  const a = getState().active;
+  if (a && current?.out.dayId !== a.dayId) {
+    location.hash = `#/day/${a.dayId}`;
+  }
+  setTimeout(() => scrollToCurrent(), 60);
+});
+
+menuBtn.addEventListener('click', () => {
+  const a = getState().active;
+  let close;
+  const st = getState().settings;
+  const toggle = (key, label) => h('label', { class: 'toggle' },
+    h('span', { class: 'strong', text: label }),
+    h('input', { type: 'checkbox', checked: st[key], onchange: (e) => update((s) => { s.settings[key] = e.target.checked; }) }),
   );
+  close = openSheet(a ? `${a.dayName} workout` : 'Session clock', h('div', { class: 'stack' },
+    toggle('sound', 'Beep when each set is due'),
+    toggle('autoScroll', 'Scroll to the current set'),
+    a ? h('button', { class: 'btn', onclick: () => { close(); W.restartClock(); } }, 'Reset the clock to 0:00') : null,
+    a ? h('button', { class: 'btn btn-primary', onclick: () => { close(); train.finishFlow(); } }, icon('check'), 'Finish & save') : null,
+    a ? h('button', { class: 'btn btn-ghost danger', onclick: () => { close(); train.discardFlow(); } }, 'Discard workout') : null,
+  ));
+});
+
+function scrollToCurrent() {
+  const t = document.querySelector('.set.on') || document.querySelector('.step.on');
+  t?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
+let lastI = -2;
+let lastSession = null;
+
 function tick() {
-  const a = getState().active;
-  if (a?.restEndsAt) {
-    const left = (a.restEndsAt - Date.now()) / 1000;
-    if (left <= 0) {
-      if (restSignalled !== a.restEndsAt) {
-        restSignalled = a.restEndsAt;
-        beep();
-        navigator.vibrate?.([250, 120, 250]);
-        restDoneUntil = Date.now() + 6000;
-      }
-      clearRest();
-      return;
-    }
-    const timeEl = document.getElementById('rest-time');
-    const fillEl = document.getElementById('rest-fill');
-    if (timeEl) timeEl.textContent = fmtClock(left);
-    if (fillEl) fillEl.style.width = `${(1 - left / (a.restTotal || 1)) * 100}%`;
-  } else if (restDoneUntil && Date.now() > restDoneUntil) {
-    restDoneUntil = 0;
-    renderRestBar();
+  const c = barContext();
+  const onTrain = current?.route.view === train;
+  bar.hidden = !c || (!c.a && !onTrain);
+  document.documentElement.classList.toggle('has-bar', !bar.hidden);
+  if (bar.hidden) return;
+
+  const { a, sched } = c;
+  let e = a ? W.clockMs(a) / 1000 : 0;
+  const run = !!a?.clock.run;
+  if (a && run && e >= sched.total) {
+    beep(3);
+    W.stopClockAt(sched.total * 1000);
+    return;
   }
-  current?.route.view.tick?.();
+  e = Math.min(e, sched.total);
+  const ev = sched.events;
+  const i = currentEvent(ev, e);
+  const started = e > 0 || run;
+  const here = !!a && current?.out.dayId === a.dayId;
+
+  clk.textContent = fmtClock(Math.floor(e));
+  go.textContent = run ? 'Pause' : e >= sched.total ? 'Done' : e > 0 ? 'Resume' : 'Start';
+  nowEl.textContent = started ? `${here ? '' : `${a.dayName} session: `}${ev[i].l}` : a ? 'Press Start when you begin your warm-up.' : 'Press Start as you begin your warm-up.';
+  const nx = ev[i + 1];
+  nxtEl.textContent = nx ? `Next at ${fmtClock(nx.t)}: ${nx.l}${started ? ` (in ${fmtClock(Math.ceil(nx.t - e))})` : ''}` : '';
+
+  if (a?.id !== lastSession) {
+    lastSession = a?.id ?? null;
+    lastI = -2;
+  }
+  if (lastI === -2 || i < lastI) lastI = i;
+  else if (i > lastI) {
+    lastI = i;
+    if (run && ev[i].b && e - ev[i].t < 3) {
+      beep(ev[i].done ? 3 : 2);
+      navigator.vibrate?.(ev[i].done ? [300, 120, 300, 120, 300] : [250, 120, 250]);
+      if (here && getState().settings.autoScroll) requestAnimationFrame(scrollToCurrent);
+    }
+  }
+
+  const on = started && here;
+  document.querySelectorAll('.step').forEach((s) => s.classList.toggle('on', on && s.id === `st-${ev[i].block}`));
+  document.querySelectorAll('.set').forEach((s) => s.classList.toggle('on', on && ev[i].set != null && s.id === `row-${ev[i].block}-${ev[i].set}`));
+  const ph = document.getElementById('ph');
+  if (ph) {
+    ph.hidden = !on;
+    ph.style.left = `${(e / sched.total) * 100}%`;
+  }
 }
 setInterval(tick, 250);
 
-// ---- Keep the screen awake during a workout ----------------------------------
+// ---- Keep the screen awake while the clock runs ------------------------------
 
 let wakeLock = null;
 async function updateWakeLock() {
-  const want = !!getState().active && getState().settings.keepAwake && document.visibilityState === 'visible';
+  const a = getState().active;
+  const want = !!a?.clock.run && getState().settings.keepAwake && document.visibilityState === 'visible';
   try {
     if (want && !wakeLock && 'wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
@@ -234,6 +285,7 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- Boot --------------------------------------------------------------------
 
+if (location.hash === '#/workout') history.replaceState(null, '', '#/');
 subscribe(() => {
   applyTheme();
   render({ keepScroll: true });
@@ -244,5 +296,13 @@ render();
 requestPersistence();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // When an update takes over, reload once so the new version shows right away.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker failed', err));
 }

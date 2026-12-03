@@ -16,8 +16,10 @@ export function defaultState() {
       theme: 'auto',
       keepAwake: true,
       sound: true,
+      autoScroll: true,
     },
     plan: clone(DEFAULT_PLAN),
+    weights: {}, // working weight per exercise, carried from session to session
     customExercises: [],
     sessions: [],
     active: null,
@@ -45,10 +47,12 @@ export function normalize(data) {
   return {
     version: SCHEMA_VERSION,
     settings: { ...base.settings, ...(data.settings ?? {}) },
-    plan: data.plan?.days ? data.plan : base.plan,
+    // Plans from before the timed, block-based format are replaced by the new default.
+    plan: data.plan?.days?.every((d) => Array.isArray(d.blocks)) ? data.plan : base.plan,
+    weights: data.weights && typeof data.weights === 'object' ? data.weights : {},
     customExercises: Array.isArray(data.customExercises) ? data.customExercises : [],
     sessions: Array.isArray(data.sessions) ? data.sessions.filter((s) => s && Array.isArray(s.entries)) : [],
-    active: data.active && Array.isArray(data.active.entries) ? data.active : null,
+    active: data.active?.day?.blocks && data.active.log ? data.active : null,
   };
 }
 
@@ -104,12 +108,14 @@ export function exerciseMap() {
 }
 
 export function getExercise(id) {
-  return exerciseMap().get(id) ?? { id, name: 'Unknown exercise', muscle: '', equipment: '', type: 'weight' };
+  return exerciseMap().get(id) ?? { id, name: 'Unknown exercise', muscle: '', equipment: '', type: 'weight', kind: 'bb', inc: [5, 2.5], cues: [] };
 }
 
 export function allExercises() {
   return [...exerciseMap().values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+
+const KIND_OF = { weight: 'bb', bodyweight: 'bw', time: 'none' };
 
 export function addCustomExercise({ name, muscle, equipment, type }) {
   const exercise = {
@@ -118,6 +124,9 @@ export function addCustomExercise({ name, muscle, equipment, type }) {
     muscle,
     equipment: equipment || 'Other',
     type,
+    kind: KIND_OF[type] ?? 'bb',
+    inc: [5, 2.5],
+    cues: [],
   };
   update((s) => {
     s.customExercises = [...s.customExercises, exercise];

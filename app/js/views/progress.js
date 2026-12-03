@@ -4,7 +4,7 @@ import { h, clear, icon, fmtNum, fmtCompact, fmtShortDate, fmtDate, fmtSet, fmtW
 import { getState, getExercise } from '../store.js';
 import { exerciseHistory, personalRecords, weeklyTotals, weekStreak, e1rm } from '../stats.js';
 import { lineChart, columnChart } from '../chart.js';
-import { tile } from './session.js';
+import { tile } from './summary.js';
 
 const RANGES = [
   ['1M', 31],
@@ -14,7 +14,7 @@ const RANGES = [
   ['All', Infinity],
 ];
 
-function metricsFor(type, unit) {
+function metricsFor(type, unit, hasAdded) {
   if (type === 'weight') {
     return [
       { id: 'e1rm', label: 'Est. 1RM', get: (r) => r.bestE1rm, fmt: (v) => `${fmtNum(v)} ${unit}`,
@@ -26,6 +26,9 @@ function metricsFor(type, unit) {
   }
   const word = type === 'time' ? 's' : ' reps';
   return [
+    ...(type === 'bodyweight' && hasAdded
+      ? [{ id: 'added', label: 'Added weight', get: (r) => r.topWeight, fmt: (v) => `+${fmtWeight(v)} ${unit}`, sub: (r) => fmtSet(r.topSet, type, unit), help: 'Most weight added to bodyweight for any reps (dumbbell between your feet).' }]
+      : []),
     { id: 'max', label: type === 'time' ? 'Longest set' : 'Best set', get: (r) => r.maxReps, fmt: (v) => `${fmtNum(v)}${word}`, sub: (r) => `${r.sets.length} sets`, help: type === 'time' ? 'Longest single set.' : 'Most reps in a single set.' },
     { id: 'total', label: type === 'time' ? 'Total time' : 'Total reps', get: (r) => r.totalReps, fmt: (v) => `${fmtNum(v)}${word}`, sub: (r) => `${r.sets.length} sets`, help: 'Summed over all sets in the workout.' },
   ];
@@ -110,9 +113,9 @@ export function render(paramId) {
   const drawExercise = () => {
     clear(exSection);
     const ex = getExercise(exId);
-    const metrics = metricsFor(ex.type, unit);
-    const metric = metrics.find((m) => m.id === view.metric[ex.type]) ?? metrics[0];
     const all = exerciseHistory(sessions, exId, unit);
+    const metrics = metricsFor(ex.type, unit, all.some((r) => r.topWeight > 0));
+    const metric = metrics.find((m) => m.id === view.metric[ex.type]) ?? metrics[0];
     const days = RANGES.find(([k]) => k === view.range)[1];
     const rows = all.filter((r) => now - r.date <= days * 86400000);
     const rec = personalRecords(all);
@@ -136,9 +139,9 @@ export function render(paramId) {
       exSection.append(
         h('div', {},
           h('div', { class: 'row', style: { alignItems: 'baseline' } },
-            h('span', { style: { fontSize: '1.6rem', fontWeight: 700 }, text: metric.fmt(last) }),
+            h('span', { class: 'bignum', text: metric.fmt(last) }),
             rows.length > 1
-              ? h('span', { class: 'small', style: { color: change > 0 ? 'var(--good-text)' : 'var(--text-2)', fontWeight: 650 } },
+              ? h('span', { class: 'small strong', style: { color: change > 0 ? 'var(--dink)' : 'var(--mute)' } },
                   change > 0 ? '▲ ' : change < 0 ? '▼ ' : '', `${change >= 0 ? '+' : '−'}${metric.fmt(Math.abs(change))} over ${rows.length} sessions`)
               : null,
           ),
@@ -161,10 +164,13 @@ export function render(paramId) {
           tile('Sessions', fmtNum(all.length), null, `since ${fmtShortDate(all[0].date)}`),
         ]
       : [
+          rec.topWeight?.value > 0 && ex.type === 'bodyweight'
+            ? tile('Most added', `+${fmtWeight(rec.topWeight.value)}`, unit, fmtDate(rec.topWeight.date))
+            : null,
           tile(ex.type === 'time' ? 'Longest set' : 'Most reps', fmtNum(rec.maxReps?.value ?? 0), ex.type === 'time' ? 's' : null, rec.maxReps ? fmtDate(rec.maxReps.date) : ''),
           tile('Sessions', fmtNum(all.length), null, `since ${fmtShortDate(all[0].date)}`),
         ];
-    exSection.append(h('h3', { class: 'section-title', text: 'Personal records' }), h('div', { class: 'tiles' }, recTiles));
+    exSection.append(h('h3', { class: 'section-title', text: 'Personal records' }), h('div', { class: 'tiles' }, recTiles.filter(Boolean)));
 
     // Table view
     const recent = [...all].reverse().slice(0, 30);

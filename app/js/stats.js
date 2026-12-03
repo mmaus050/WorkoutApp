@@ -128,7 +128,7 @@ export function sessionSummary(session) {
       volume += (Number(s.w) || 0) * Number(s.r);
     }
   }
-  const durationMs = Math.max(0, (session.finishedAt ?? Date.now()) - session.startedAt);
+  const durationMs = session.durationMs ?? Math.max(0, (session.finishedAt ?? Date.now()) - session.startedAt);
   return { sets, volume, reps, exercises, durationMs };
 }
 
@@ -150,13 +150,14 @@ export function sessionPRs(session, allSessions, typeOf = () => 'weight') {
     if (!before.length) continue; // first time doing it is not a PR
     const rec = personalRecords(before);
     const type = typeOf(id);
-    if (type === 'weight') {
-      if (now.topWeight > rec.topWeight.value) {
-        prs.push({ exerciseId: id, kind: 'weight', value: now.topWeight, previous: rec.topWeight.value });
-      } else if (now.bestE1rm > rec.bestE1rm.value + 0.05) {
+    const prevTop = rec.topWeight?.value ?? 0;
+    if (now.topWeight > 0 && now.topWeight > prevTop) {
+      prs.push({ exerciseId: id, kind: 'weight', value: now.topWeight, previous: prevTop });
+    } else if (type === 'weight') {
+      if (now.bestE1rm > (rec.bestE1rm?.value ?? 0) + 0.05) {
         prs.push({ exerciseId: id, kind: 'e1rm', value: now.bestE1rm, previous: rec.bestE1rm.value });
       }
-    } else if (now.maxReps > rec.maxReps.value) {
+    } else if (now.topWeight === prevTop && now.maxReps > rec.maxReps.value) {
       prs.push({ exerciseId: id, kind: type === 'time' ? 'time' : 'reps', value: now.maxReps, previous: rec.maxReps.value });
     }
   }
@@ -225,4 +226,16 @@ export function daysAgo(t, now = Date.now()) {
   a.setHours(0, 0, 0, 0);
   b.setHours(0, 0, 0, 0);
   return Math.round((b - a) / DAY_MS);
+}
+
+/**
+ * Double progression: keep the weight until every set reaches the top of the rep range,
+ * then add a step. reps: logged reps per set (null for unlogged).
+ * Returns { status: 'incomplete'|'up'|'same', logged, sets }.
+ */
+export function progressVerdict(reps, sets, targetReps) {
+  const { max } = parseReps(targetReps);
+  const got = reps.slice(0, sets).filter((r) => r > 0);
+  if (got.length < sets) return { status: 'incomplete', logged: got.length, sets };
+  return { status: got.every((r) => r >= (max ?? 5)) ? 'up' : 'same', logged: got.length, sets };
 }

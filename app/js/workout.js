@@ -1,211 +1,234 @@
-// Logic for the workout in progress (state.active).
+// The workout in progress (state.active): session clock, working weights, logged reps,
+// and the double-progression bump applied when you finish.
 
-import { getState, update, uid, getExercise } from './store.js';
-import { lastPerformance, suggestWeight, parseReps, convert, round } from './stats.js';
+import { getState, update, save, uid, getExercise } from './store.js';
+import { schedule, slotLabels } from './schedule.js';
+import { round, convert, progressVerdict, parseReps, lastPerformance } from './stats.js';
 
-export const weightStep = (unit) => (unit === 'kg' ? 2.5 : 5);
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const A = () => getState().active;
+export const nameOf = (id) => getExercise(id).name;
 
-/** Last time's sets for an exercise, converted to `unit`. */
-export function previousSets(exerciseId, unit, before = Infinity) {
-  const last = lastPerformance(getState().sessions, exerciseId, before);
-  if (!last) return null;
-  return {
-    date: last.date,
-    sets: last.sets.map((s) => ({ w: round(convert(s.w, last.unit, unit)), r: s.r })),
-  };
+// ---- Working weights (one per exercise, carried between sessions) -----------
+
+export function incFor(exId, unit) {
+  return (getExercise(exId).inc ?? [5, 2.5])[unit === 'kg' ? 1 : 0];
+}
+export const hasWeightBox = (exId) => getExercise(exId).kind !== 'none';
+export const needsWeight = (exId) => ['bb', 'db', 'kb'].includes(getExercise(exId).kind);
+
+/** Working weight as a string in `unit` ('' if not set). */
+export function workingWeight(exId, unit) {
+  const rec = getState().weights[exId] ?? weightFromHistory(exId);
+  if (!rec || rec.w === '' || rec.w == null) return '';
+  if (rec.unit === unit) return String(rec.w);
+  return String(round(convert(Number(rec.w), rec.unit, unit), unit === 'kg' ? 0.5 : 1));
 }
 
-function prefill(exerciseId, target, unit) {
-  const prev = previousSets(exerciseId, unit);
-  const type = getExercise(exerciseId).type;
-  const { min } = parseReps(target.reps);
-  const suggestion = type === 'weight' ? suggestWeight(prev, target.reps, weightStep(unit)) : null;
-  const sets = [];
-  for (let i = 0; i < target.sets; i++) {
-    const p = prev?.sets[i] ?? prev?.sets[prev.sets.length - 1];
-    let w = p?.w || '';
-    let r = p?.r ?? min ?? '';
-    if (suggestion && p && p.w === suggestion.from) {
-      w = suggestion.weight;
-      r = min ?? r;
-    }
-    sets.push({ w: w === '' ? '' : String(w), r: r === '' ? '' : String(r), done: false });
-  }
-  return { sets, suggestion };
+/** No working weight saved yet: start from the heaviest set the last time this exercise was logged. */
+function weightFromHistory(exId) {
+  const last = lastPerformance(getState().sessions, exId);
+  const top = last ? Math.max(0, ...last.sets.map((x) => Number(x.w) || 0)) : 0;
+  return top > 0 ? { w: String(top), unit: last.unit } : null;
 }
 
-export function buildEntry(item, unit) {
-  const target = { sets: Math.max(1, Number(item.sets) || 3), reps: String(item.reps ?? '10'), rest: item.rest == null || item.rest === '' ? getState().settings.defaultRest : Number(item.rest) || 0 };
-  const { sets, suggestion } = prefill(item.exerciseId, target, unit);
-  return { exerciseId: item.exerciseId, target, sets, note: '', suggestion };
+export function setWorkingWeight(exId, value, unit) {
+  getState().weights[exId] = { w: value, unit };
+  save();
 }
 
-export function startWorkout(dayId) {
-  const s = getState();
-  const unit = s.settings.unit;
-  const day = s.plan.days.find((d) => d.id === dayId);
-  const active = {
-    id: uid(),
-    dayId: day?.id ?? null,
-    dayName: day ? day.name : 'Custom workout',
-    unit,
-    startedAt: Date.now(),
-    entries: day ? day.exercises.map((item) => buildEntry(item, unit)) : [],
-    idx: 0,
-    restEndsAt: null,
-    restTotal: 0,
-  };
-  update((st) => {
-    st.active = active;
+/** Warm-up ramp from the first lift's working weight. */
+export function rampSets(exId, unit) {
+  const W = Number(workingWeight(exId, unit)) || 0;
+  const bar = unit === 'kg' ? 20 : 45;
+  const step = unit === 'kg' ? 2.5 : 5;
+  const kind = getExercise(exId).kind;
+  const isTrap = exId === 'trap_bar_deadlift';
+  return [['Empty bar', 8, 0], ['50%', 5, 0.5], ['70%', 3, 0.7], ['85%', 1, 0.85]].map(([label, reps, pct]) => {
+    let weight;
+    if (!pct) weight = kind !== 'bb' ? 'light' : isTrap ? 'bar only' : `${bar} ${unit}`;
+    else weight = W ? `${Math.max(kind === 'bb' ? bar : 0, Math.round((W * pct) / step) * step)} ${unit}` : '—';
+    return { label: !pct && kind !== 'bb' ? 'Light' : label, reps, weight };
   });
 }
 
-const A = () => getState().active;
+/** Rep buttons for a target like "3-5" → [3,4,5]; "5" → [3,4,5]; "8-12" → [8..12]. */
+export function repChoices(reps) {
+  const { min, max } = parseReps(reps);
+  if (!max) return [3, 4, 5];
+  const lo = Math.max(1, Math.min(min, max - 2));
+  const n = max - lo + 1;
+  if (n <= 5) return Array.from({ length: n }, (_, i) => lo + i);
+  return [lo, Math.round(lo + (max - lo) / 3), Math.round(lo + (2 * (max - lo)) / 3), max];
+}
 
-export function goTo(idx) {
+// ---- Session lifecycle -----------------------------------------------------------
+
+export function startSession(dayId, { run = true } = {}) {
+  const s = getState();
+  const day = s.plan.days.find((d) => d.id === dayId);
+  const now = Date.now();
+  update((st) => {
+    st.active = {
+      id: uid(),
+      dayId,
+      dayName: day.name,
+      plate: day.plate,
+      unit: s.settings.unit,
+      startedAt: now,
+      day: clone(day), // snapshot, so plan edits don't disturb a workout in progress
+      clock: { acc: 0, start: now, run },
+      log: {}, // "block|set|exerciseId" → { r, w }
+      done: {}, // block index → true for warm-up / neck / cardio
+    };
+  });
+}
+
+export function sessionSchedule(a = A()) {
+  return schedule(a.day, nameOf);
+}
+
+/** Session clock in ms (pauses excluded). */
+export function clockMs(a = A()) {
+  if (!a) return 0;
+  return a.clock.acc + (a.clock.run ? Date.now() - a.clock.start : 0);
+}
+
+export function toggleClock() {
   update(() => {
     const a = A();
-    a.idx = Math.max(0, Math.min(idx, a.entries.length - 1));
+    if (a.clock.run) {
+      a.clock.acc += Date.now() - a.clock.start;
+      a.clock.run = false;
+    } else {
+      a.clock.start = Date.now();
+      a.clock.run = true;
+    }
   });
 }
 
-/** Toggle a set's done state. Returns an error message if it can't be completed. */
-export function toggleSet(entryIdx, setIdx) {
-  const a = A();
-  const entry = a.entries[entryIdx];
-  const set = entry.sets[setIdx];
-  const type = getExercise(entry.exerciseId).type;
-  if (!set.done) {
-    if (!(Number(set.r) > 0)) return type === 'time' ? 'Enter the seconds first' : 'Enter your reps first';
-    if (type === 'weight' && !(Number(set.w) >= 0 && set.w !== '')) return 'Enter the weight first';
-  }
+export function restartClock() {
   update(() => {
-    set.done = !set.done;
-    if (set.done) {
-      const isLastSetOfWorkout =
-        entryIdx === a.entries.length - 1 && entry.sets.every((x) => x.done);
-      if (!isLastSetOfWorkout) startRest(entry.target.rest);
-    }
+    A().clock = { acc: 0, start: Date.now(), run: false };
   });
+}
+
+export function stopClockAt(ms) {
+  update(() => {
+    A().clock = { acc: ms, start: Date.now(), run: false };
+  });
+}
+
+const key = (b, i, exId) => `${b}|${i}|${exId}`;
+
+export function loggedReps(b, i, exId, a = A()) {
+  return a?.log[key(b, i, exId)]?.r ?? null;
+}
+
+/** Log (or un-log, if tapped again) the reps for one set. Returns an error message or null. */
+export function logReps(b, i, exId, r) {
+  const a = A();
+  const k = key(b, i, exId);
+  if (a.log[k]?.r === r) {
+    delete a.log[k];
+    save();
+    return null;
+  }
+  const w = workingWeight(exId, a.unit);
+  if (needsWeight(exId) && w === '') return `Enter your ${nameOf(exId)} weight first`;
+  a.log[k] = { r, w: Number(w) || 0 };
+  save();
   return null;
 }
 
-export function startRest(seconds) {
+export function toggleDone(b) {
   const a = A();
-  if (!a || !seconds) return;
-  a.restTotal = seconds;
-  a.restEndsAt = Date.now() + seconds * 1000;
+  a.done[b] = !a.done[b];
+  save();
+  return a.done[b];
 }
 
-export function adjustRest(delta) {
+export function swapInSession(b, itemIdx, exId) {
   update(() => {
     const a = A();
-    if (!a?.restEndsAt) return;
-    a.restEndsAt = Math.max(Date.now(), a.restEndsAt + delta * 1000);
-    a.restTotal = Math.max(1, a.restTotal + delta);
+    const old = a.day.blocks[b].items[itemIdx];
+    a.day.blocks[b].items[itemIdx] = exId;
+    for (const k of Object.keys(a.log)) if (k.startsWith(`${b}|`) && k.endsWith(`|${old}`)) delete a.log[k];
   });
 }
 
-export function clearRest() {
-  update(() => {
-    const a = A();
-    if (a) a.restEndsAt = null;
-  });
+export function loggedSetCount(a = A()) {
+  return a ? Object.keys(a.log).length : 0;
 }
 
-export function addSet(entryIdx) {
-  update(() => {
-    const entry = A().entries[entryIdx];
-    const last = entry.sets[entry.sets.length - 1];
-    entry.sets.push({ w: last?.w ?? '', r: last?.r ?? '', done: false });
+/** Per lift (block, item): reps logged per set and the progression verdict. */
+export function liftResults(a = A()) {
+  const labels = slotLabels(a.day);
+  const out = [];
+  a.day.blocks.forEach((blk, b) => {
+    if (blk.kind !== 'lift') return;
+    blk.items.forEach((exId, k) => {
+      const reps = Array.from({ length: blk.sets }, (_, i) => loggedReps(b, i, exId, a));
+      const weights = Array.from({ length: blk.sets }, (_, i) => a.log[key(b, i, exId)]?.w ?? null);
+      out.push({ b, exId, slot: labels[b].items[k], sets: blk.sets, reps, weights, target: blk.reps, verdict: progressVerdict(reps, blk.sets, blk.reps) });
+    });
   });
+  return out;
 }
 
-export function removeSet(entryIdx) {
-  update(() => {
-    const entry = A().entries[entryIdx];
-    if (entry.sets.length > 1) entry.sets.pop();
-  });
-}
-
-export function addExercise(exerciseId) {
-  update(() => {
-    const a = A();
-    const type = getExercise(exerciseId).type;
-    a.entries.push(buildEntry({ exerciseId, sets: 3, reps: type === 'time' ? '30' : '10', rest: getState().settings.defaultRest }, a.unit));
-    a.idx = a.entries.length - 1;
-  });
-}
-
-export function swapExercise(entryIdx, exerciseId) {
-  update(() => {
-    const a = A();
-    const old = a.entries[entryIdx];
-    const fresh = buildEntry({ exerciseId, sets: old.target.sets, reps: old.target.reps, rest: old.target.rest }, a.unit);
-    a.entries[entryIdx] = fresh;
-  });
-}
-
-export function removeExercise(entryIdx) {
-  update(() => {
-    const a = A();
-    a.entries.splice(entryIdx, 1);
-    a.idx = Math.max(0, Math.min(a.idx, a.entries.length - 1));
-  });
-}
-
-export function moveExercise(entryIdx, dir) {
-  update(() => {
-    const a = A();
-    const j = entryIdx + dir;
-    if (j < 0 || j >= a.entries.length) return;
-    [a.entries[entryIdx], a.entries[j]] = [a.entries[j], a.entries[entryIdx]];
-    if (a.idx === entryIdx) a.idx = j;
-    else if (a.idx === j) a.idx = entryIdx;
-  });
-}
-
-export function pendingSetCount() {
+/** Save to history, bump working weights where earned, and clear the session. Returns the session id. */
+export function finishSession() {
   const a = A();
-  if (!a) return 0;
-  return a.entries.reduce((n, e) => n + e.sets.filter((s) => !s.done).length, 0);
-}
+  const { total } = sessionSchedule(a);
+  const results = liftResults(a);
+  const entries = results
+    .map((x) => ({
+      exerciseId: x.exId,
+      slot: x.slot,
+      target: { sets: x.sets, reps: x.target },
+      sets: x.reps.map((r, i) => (r ? { w: x.weights[i], r, done: true } : null)).filter(Boolean),
+    }))
+    .filter((e) => e.sets.length);
 
-export function doneSetCount() {
-  const a = A();
-  if (!a) return 0;
-  return a.entries.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0);
-}
+  const progression = [];
+  for (const x of results) {
+    if (x.verdict.status !== 'up') continue;
+    const top = Math.max(...x.weights);
+    if (!x.weights.every((w) => w === top) || !hasWeightBox(x.exId)) continue;
+    progression.push({ exerciseId: x.exId, from: top, to: round(top + incFor(x.exId, a.unit), 0.01) });
+  }
 
-/** Save the active workout to history (completed sets only). Returns the session id. */
-export function finishWorkout() {
-  const a = A();
+  const extras = {};
+  a.day.blocks.forEach((blk, b) => {
+    if (!a.done[b]) return;
+    if (blk.kind === 'neck') extras.neck = blk.item;
+    if (blk.kind === 'cardio') extras.cardio = blk.type;
+  });
+
+  const now = Date.now();
+  const clock = Math.min(clockMs(a), total * 1000);
   const session = {
     id: a.id,
     dayId: a.dayId,
     dayName: a.dayName,
+    plate: a.plate,
     unit: a.unit,
     startedAt: a.startedAt,
-    finishedAt: Date.now(),
-    entries: a.entries
-      .map((e) => ({
-        exerciseId: e.exerciseId,
-        target: e.target,
-        note: e.note || '',
-        sets: e.sets
-          .filter((s) => s.done)
-          .map((s) => ({ w: Number(s.w) || 0, r: Number(s.r) || 0, done: true })),
-      }))
-      .filter((e) => e.sets.length),
+    finishedAt: now,
+    durationMs: clock > 60000 ? clock : now - a.startedAt,
+    entries,
+    extras,
+    progression,
   };
   update((st) => {
     st.sessions.push(session);
+    for (const p of progression) st.weights[p.exerciseId] = { w: String(p.to), unit: a.unit };
     st.active = null;
   });
   return session.id;
 }
 
-export function discardWorkout() {
+export function discardSession() {
   update((st) => {
     st.active = null;
   });

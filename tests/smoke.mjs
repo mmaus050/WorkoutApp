@@ -1,5 +1,5 @@
 // End-to-end smoke test on a phone-sized browser.
-// Run: npm run test:e2e   (optional: SCREENSHOTS=/some/dir to save screenshots)
+// Run: npm run test:e2e   (optional: SCREENSHOTS=/some/dir to save screenshots, SCALE=2 for retina)
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -17,14 +17,16 @@ const base = `http://localhost:${server.address().port}/`;
 const browser = await chromium.launch();
 const { defaultBrowserType, ...iphone } = devices['iPhone 13'];
 const errors = [];
+const KEY = 'workout-app/v1';
 
-async function newPage(seed) {
-  const ctx = await browser.newContext({ ...iphone, deviceScaleFactor: scale, colorScheme: 'dark', serviceWorkers: 'block' });
-  if (seed) await ctx.addInitScript((data) => localStorage.setItem('workout-app/v1', data), JSON.stringify(seed));
+async function newPage({ seed, scheme = 'light', width } = {}) {
+  const opts = { ...iphone, deviceScaleFactor: scale, colorScheme: scheme, serviceWorkers: 'block' };
+  if (width) opts.viewport = { width, height: 700 };
+  const ctx = await browser.newContext(opts);
+  if (seed) await ctx.addInitScript(([k, data]) => { if (!sessionStorage.seeded) { localStorage.setItem(k, data); sessionStorage.seeded = 1; } }, [KEY, JSON.stringify(seed)]);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
-  await page.goto(base);
   return page;
 }
 
@@ -32,140 +34,155 @@ async function shot(page, name, fullPage = false) {
   if (shotsDir) await page.screenshot({ path: `${shotsDir}/${name}.png`, fullPage });
 }
 
+const round = (page, slot, i) => page.getByRole('group', { name: `${slot} reps, ${i}` });
+async function tapReps(page, slot, reps) {
+  for (let i = 0; i < reps.length; i++) {
+    const btn = round(page, slot, i + 1).getByRole('button', { name: `${slot} ${reps[i]} reps` });
+    await btn.click();
+    await assert.doesNotReject(btn.and(page.locator('[aria-pressed="true"]')).waitFor({ timeout: 2000 }), `${slot} set ${i + 1}`);
+  }
+}
+
 let step = 'start';
 try {
-  // ---- Fresh install: run a whole workout -----------------------------------
-  step = 'home';
+  // ---- Fresh install: the day page ---------------------------------------------
+  step = 'day page';
   let page = await newPage();
-  await page.getByRole('button', { name: 'Start Upper A' }).waitFor();
-  await shot(page, '01-home');
+  await page.goto(base + '#/day/day1');
+  await page.getByRole('heading', { name: 'Day 1: Bench' }).waitFor();
+  assert.equal(await page.locator('.daytab').count(), 5, 'four day tabs and the plan tab');
+  assert.ok((await page.locator('.pic svg').count()) >= 5, 'lifter figures drawn');
+  assert.equal(await page.locator('#go').textContent(), 'Start');
+  assert.match(await page.locator('.ticks').textContent(), /19:30.*29:00.*40:00.*60:00/);
+  await shot(page, '01-day');
 
-  step = 'start workout';
-  await page.getByRole('button', { name: 'Start Upper A' }).click();
-  await page.waitForURL(/#\/workout$/);
-  await page.getByRole('heading', { name: 'Barbell Bench Press' }).waitFor();
+  step = 'weights are required for barbell lifts';
+  await round(page, 'A1', 1).getByRole('button', { name: 'A1 5 reps' }).click();
+  await page.getByText('Enter your Bench Press weight first').waitFor();
 
-  step = 'enter first set mirrors into later sets';
-  await page.getByLabel('Set 1 weight (lb)').fill('135');
-  await page.getByLabel('Set 1 reps').fill('5');
-  assert.equal(await page.getByLabel('Set 4 weight (lb)').inputValue(), '135');
-  assert.equal(await page.getByLabel('Set 4 reps').inputValue(), '5');
-  await page.getByLabel('Set 3 reps').fill('4');
+  step = 'ramp follows the working weight';
+  await page.getByLabel('Bench Press Working weight (lb)').fill('185');
+  await page.getByText('Based on 185 lb for Bench Press.').waitFor();
+  assert.match(await page.locator('.ramp tbody').textContent(), /× 1155 lb/);
 
-  step = 'complete sets + rest timer';
-  await page.getByRole('button', { name: 'Complete set 1' }).click();
-  await page.getByRole('timer').waitFor();
-  await shot(page, '02-workout-resting');
-  await page.getByRole('button', { name: 'Add 15 seconds' }).click();
-  await page.getByRole('button', { name: 'Skip' }).click();
-  for (const n of [2, 3, 4]) await page.getByRole('button', { name: `Complete set ${n}` }).click();
-  await page.getByRole('button', { name: 'Skip' }).click();
-  assert.equal(await page.getByRole('button', { name: 'Undo set 3' }).count(), 1);
+  step = 'log the superset and singles';
+  await page.getByLabel('Weighted Pull-Up Added weight (lb)').fill('25');
+  await tapReps(page, 'A1', [5, 5, 5, 5]);
+  await tapReps(page, 'A2', [5, 5, 4, 4]);
+  await tapReps(page, 'B', [5, 4, 4]);
+  await page.getByLabel('Single-Leg KB Deadlift Kettlebell (lb)').fill('53');
+  await tapReps(page, 'C', [4, 4, 4]);
+  await page.getByText('All 5s. Add 5 lb next time (185 → 190 lb).').waitFor();
+  await page.getByText('Same weight next time (25 lb), and beat these reps.').waitFor();
 
-  step = 'next exercise + swap';
-  await page.getByRole('button', { name: 'Next exercise' }).click();
-  await page.getByRole('heading', { name: 'Barbell Row' }).waitFor();
-  await page.getByRole('button', { name: 'Swap' }).click();
-  await page.getByPlaceholder('Search exercises').fill('t-bar');
-  await page.getByRole('button', { name: /T-Bar Row/ }).click();
-  await page.getByRole('heading', { name: 'T-Bar Row' }).waitFor();
-  await page.getByLabel('Set 1 weight (lb)').fill('90');
-  await page.getByLabel('Set 1 reps').fill('8');
-  await page.getByRole('button', { name: 'Complete set 1' }).click();
-  await page.getByRole('button', { name: 'Skip' }).click();
-
-  step = 'reload keeps the workout';
+  step = 'session clock';
+  await page.locator('#go').click();
+  await page.locator('#go', { hasText: 'Pause' }).waitFor();
+  await page.locator('#st-0.on').waitFor();
+  await page.waitForTimeout(1300);
+  assert.notEqual(await page.locator('#clk').textContent(), '0:00');
+  await page.locator('#go').click();
+  // Jump the clock to 5:00:30, round 1 of the superset.
+  await page.evaluate((k) => {
+    const s = JSON.parse(localStorage.getItem(k));
+    s.active.clock = { acc: 300500, start: Date.now(), run: false };
+    localStorage.setItem(k, JSON.stringify(s));
+  }, KEY);
   await page.reload();
-  await page.getByRole('heading', { name: 'T-Bar Row' }).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Undo set 1' }).count(), 1);
+  await page.locator('#row-1-0.on').waitFor();
+  assert.match(await page.locator('#now').textContent(), /Round 1 of 4: Bench Press, then Weighted Pull-Up/);
+  await page.locator('#row-1-0').scrollIntoViewIfNeeded();
+  await shot(page, '02-live');
 
-  step = 'bodyweight exercise via menu';
-  await page.getByRole('button', { name: 'Workout menu' }).click();
-  await page.getByRole('button', { name: 'Pull-Up' }).click();
-  await page.getByRole('heading', { name: 'Pull-Up' }).waitFor();
-  await page.getByLabel('Set 1 reps').fill('8');
-  await page.getByRole('button', { name: 'Complete set 1' }).click();
-
-  step = 'finish';
-  await page.getByRole('button', { name: 'Workout menu' }).click();
-  await page.getByRole('button', { name: 'Finish workout' }).click();
-  await page.getByRole('button', { name: 'Finish & save' }).click();
+  step = 'mark finishers and finish';
+  await page.getByRole('button', { name: 'Mark neck done' }).click();
+  await page.getByRole('button', { name: 'Neck done' }).waitFor();
+  await page.getByRole('button', { name: 'Workout options' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish & save' }).click();
+  await page.getByRole('dialog', { name: 'Finish workout?' }).getByRole('button', { name: 'Finish & save' }).click();
   await page.getByRole('heading', { name: 'Workout complete' }).waitFor();
+  await page.getByText('185 → 190 lb. Every set hit the top of the range.').waitFor();
+  await page.locator('.backdrop').waitFor({ state: 'detached' });
   await shot(page, '03-summary', true);
+
+  step = 'next session starts from the new weight';
+  await page.goto(base + '#/day/day1');
+  await page.getByRole('heading', { name: 'Day 1: Bench' }).waitFor();
+  assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '190');
+  await page.getByText(/Last time \(.+\): 185 lb × 5 5 5 5/).waitFor();
+  assert.equal(await page.locator('#bar').isVisible(), true, 'clock bar on day pages');
 
   step = 'history';
   await page.getByRole('link', { name: 'History' }).click();
-  await page.getByText('6 sets').first().waitFor();
-  await page.getByRole('link', { name: /Upper A/ }).click();
-  await page.getByRole('heading', { name: 'T-Bar Row' }).waitFor();
+  await page.getByRole('link', { name: /Bench/ }).click();
+  await page.getByRole('heading', { name: 'What you did' }).waitFor();
+  await page.getByText('Neck done').waitFor();
 
-  step = 'second workout suggests next day';
-  await page.getByRole('link', { name: 'Train' }).click();
-  await page.getByRole('button', { name: 'Start Lower A' }).waitFor();
-
-  step = 'plan editor';
-  await page.getByRole('link', { name: 'Plan' }).click();
-  await page.getByRole('link', { name: 'Edit Upper A' }).click();
-  await page.getByRole('button', { name: 'Add exercise' }).click();
-  await page.getByRole('button', { name: 'Neck', exact: true }).click();
-  await page.getByRole('button', { name: /Neck Flexion/ }).click();
-  await page.getByText('Exercises (7)').waitFor();
+  step = 'plan guide and editor';
+  await page.goto(base + '#/plan');
+  await page.getByRole('heading', { name: 'How the plan works' }).waitFor();
+  await shot(page, '05-plan', true);
+  await page.getByRole('link', { name: /Day 1: Bench/ }).last().click();
+  await page.locator('.timecheck', { hasText: 'Fits the hour exactly.' }).waitFor();
+  await page.locator('.blk', { hasText: 'B: Weighted Dip' }).getByLabel('Sets').selectOption('2');
+  await page.locator('.timecheck', { hasText: '4:00 to spare in the hour.' }).waitFor();
+  await page.locator('.blk', { hasText: 'B: Weighted Dip' }).getByRole('button', { name: 'Make it a superset' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Lateral Raise/ }).first().click();
+  await page.getByRole('heading', { name: 'B: Superset' }).waitFor();
+  await page.locator('.backdrop').waitFor({ state: 'detached' });
   await shot(page, '06-plan-day', true);
+  await page.getByRole('link', { name: 'Open this day' }).click();
+  await page.getByRole('heading', { name: /Superset: Weighted Dip \+/ }).waitFor();
   await page.context().close();
 
-  // ---- Seeded history: check progress charts --------------------------------
+  // ---- Seeded history: progress charts, dark mode ---------------------------------
   step = 'progress charts';
   const DAY = 86400000;
   const now = Date.now();
   const sessions = [];
   for (let i = 0; i < 16; i++) {
     const start = now - (16 - i) * 3.5 * DAY;
-    const bench = 135 + Math.floor(i / 2) * 5;
+    const bench = 165 + Math.floor(i / 2) * 5;
     sessions.push({
-      id: `s${i}`, dayId: i % 2 ? 'day3' : 'day1', dayName: i % 2 ? 'Upper B' : 'Upper A', unit: 'lb',
-      startedAt: start, finishedAt: start + 55 * 60000,
+      id: `s${i}`, dayId: i % 2 ? 'day2' : 'day1', dayName: i % 2 ? 'Squat' : 'Bench', plate: i % 2 ? 'blue' : 'red', unit: 'lb',
+      startedAt: start, finishedAt: start + 60 * 60000, durationMs: 60 * 60000,
       entries: [
-        { exerciseId: i % 2 ? 'incline_db_press' : 'bench_press', sets: [5, 5, 5, i % 3 ? 5 : 4].map((r) => ({ w: bench, r, done: true })) },
-        { exerciseId: 'pull_up', sets: [6 + Math.floor(i / 3), 6, 5].map((r) => ({ w: 0, r, done: true })) },
-        { exerciseId: 'plank', sets: [30 + i * 2, 30].map((r) => ({ w: 0, r, done: true })) },
+        { exerciseId: i % 2 ? 'back_squat' : 'bench_press', slot: 'A1', sets: [5, 5, 4, i % 3 ? 4 : 3].map((r) => ({ w: i % 2 ? bench + 40 : bench, r, done: true })) },
+        { exerciseId: i % 2 ? 'chin_up' : 'pull_up', slot: 'A2', sets: [5, 5, 4, 4].map((r) => ({ w: Math.floor(i / 3) * 5, r, done: true })) },
       ],
+      extras: { cardio: 'z2' },
     });
   }
-  page = await newPage({ version: 1, sessions });
-  await page.getByRole('link', { name: 'Progress' }).click();
+  page = await newPage({ seed: { sessions }, scheme: 'dark' });
+  await page.goto(base + '#/progress');
   await page.locator('.viz-line').waitFor();
+  await page.getByRole('combobox', { name: 'Exercise' }).selectOption('pull_up');
+  await page.getByRole('button', { name: 'Added weight' }).waitFor();
+  await page.getByRole('combobox', { name: 'Exercise' }).selectOption('bench_press');
   await page.locator('.viz-svg').nth(1).hover({ position: { x: 200, y: 100 } });
   await page.locator('.viz-tip').nth(1).waitFor({ state: 'visible' });
   await shot(page, '04-progress', true);
-  await page.getByRole('combobox', { name: 'Exercise' }).selectOption('pull_up');
-  await page.getByRole('button', { name: 'Best set' }).waitFor();
-  await shot(page, '04b-progress-bodyweight');
 
-  // The last session was Upper B, so Lower B is up next.
-  step = 'up next + progression hint';
-  await page.getByRole('link', { name: 'Train' }).click();
-  await page.getByRole('button', { name: 'Start Lower B' }).waitFor();
-  // Last Upper A bench was 170 lb × 5,5,5,5 → all reps hit → suggest 175.
-  await page.getByRole('button', { name: /^1 Upper A/ }).click();
-  await page.getByRole('button', { name: 'Start Upper A' }).last().click();
-  await page.getByText(/weight bumped to 175 lb/).waitFor();
-  assert.equal(await page.getByLabel('Set 1 weight (lb)').inputValue(), '175');
-  await shot(page, '02b-workout-hint');
-  // While a workout runs, the Train tab returns to it; the home screen shows a Resume banner.
-  await page.getByRole('link', { name: 'History' }).click();
-  await page.getByRole('link', { name: 'Train' }).click();
-  await page.getByRole('heading', { name: 'Barbell Bench Press' }).waitFor();
-  await page.goto(base + '#/');
-  await page.getByText('Upper A in progress').waitFor();
+  step = 'working weight falls back to history';
+  await page.goto(base + '#/day/day1');
+  assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '200');
+  await shot(page, '01b-day-dark');
+  await page.goto(base + '#/day/day3');
+  await page.getByRole('heading', { name: 'Day 3: Close-Grip' }).waitFor();
+  await shot(page, '01c-day3-dark');
+  await page.context().close();
 
-  step = 'unit switch';
-  await page.goto(base + '#/plan');
-  await shot(page, '05-plan');
-  await page.goto(base + '#/settings');
-  await page.getByRole('button', { name: 'Kilograms (kg)' }).click();
-  await page.goto(base + '#/progress');
-  await page.locator('.viz-line').waitFor();
-  assert.ok((await page.locator('.viz-label').first().textContent()).length > 0);
+  // ---- Small phone: nothing spills sideways --------------------------------------
+  step = '320px layout';
+  page = await newPage({ width: 320 });
+  for (const hash of ['#/day/day4', '#/plan', '#/plan/day2', '#/settings']) {
+    await page.goto(base + hash);
+    await page.waitForTimeout(150);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 0, `${hash} overflows by ${overflow}px`);
+  }
+  await page.goto(base + '#/day/day4');
+  await shot(page, '07-small');
   await page.context().close();
 
   assert.deepEqual(errors, [], 'no console or page errors');

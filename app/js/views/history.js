@@ -1,9 +1,10 @@
 // Workout history list and per-workout detail (with editing).
 
-import { h, icon, confirmDialog, toast, fmtDate, fmtDuration, fmtSet, fmtCompact, fmtNum } from '../dom.js';
+import { h, icon, confirmDialog, toast, fmtDate, fmtDuration, fmtCompact, fmtNum } from '../dom.js';
 import { getState, getExercise, update, save } from '../store.js';
 import { sessionSummary, sessionPRs } from '../stats.js';
-import { tile, prText } from './session.js';
+import { CARDIO } from '../data.js';
+import { tile, prList, entryLine } from './summary.js';
 
 export function render() {
   const sessions = [...getState().sessions].sort((a, b) => b.startedAt - a.startedAt);
@@ -27,9 +28,10 @@ export function render() {
     }
     const sum = sessionSummary(s);
     body.append(
-      h('a', { class: 'card card-btn row', href: `#/history/${s.id}`, style: { textDecoration: 'none' } },
+      h('a', { class: 'card card-btn row', href: `#/history/${s.id}`, 'data-plate': s.plate ?? 'black' },
+        h('span', { class: 'dot', style: { alignSelf: 'flex-start', marginTop: '7px' } }),
         h('div', { class: 'grow' },
-          h('div', { class: 'row' }, h('strong', { text: s.dayName }), h('span', { class: 'small muted', text: fmtDate(s.startedAt) })),
+          h('div', { class: 'row' }, h('strong', { class: 'hname', text: s.dayName }), h('span', { class: 'small muted', text: fmtDate(s.startedAt) })),
           h('div', { class: 'small muted', style: { marginTop: '2px' }, text: `${fmtDuration(sum.durationMs)} · ${sum.sets} sets · ${fmtCompact(sum.volume)} ${s.unit}` }),
           h('div', { class: 'day-ex', text: s.entries.map((e) => getExercise(e.exerciseId).name).join(' · ') }),
         ),
@@ -58,21 +60,16 @@ export const detail = {
         tile('Reps', fmtNum(sum.reps)),
         tile('Volume', fmtCompact(sum.volume), s.unit),
       ),
-      prs.length
-        ? h('section', { class: 'card stack' },
-            h('h3', { text: 'Personal records' }),
-            prs.map((pr) =>
-              h('div', { class: 'pr-row' },
-                h('span', { class: 'pr-badge' }, icon('trophy', 14), 'PR'),
-                h('div', { class: 'grow' },
-                  h('div', { style: { fontWeight: 650 }, text: getExercise(pr.exerciseId).name }),
-                  h('div', { class: 'small muted', text: prText(pr, s.unit) }),
-                ),
-              ),
+      prs.length ? prList(prs, s.unit) : null,
+      isEditing
+        ? s.entries.map((e, ei) => entryCard(s, e, ei))
+        : h('section', { class: 'card stack' },
+            h('h3', { text: 'What you did' }),
+            h('div', { class: 'list' },
+              s.entries.map((e) => entryLine(e, s.unit)),
+              extrasLine(s),
             ),
-          )
-        : null,
-      ...s.entries.map((e, ei) => entryCard(s, e, ei, isEditing)),
+          ),
       isEditing
         ? h('button', { class: 'btn btn-primary', onclick: () => { editing = null; update(() => {}); toast('Saved'); } }, icon('check'), 'Done editing')
         : h('button', { class: 'btn', onclick: () => { editing = id; update(() => {}); } }, icon('edit'), 'Edit sets'),
@@ -93,6 +90,7 @@ export const detail = {
       title: s.dayName,
       sub: `${fmtDate(s.startedAt, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}`,
       back: '#/history',
+      plate: s.plate,
       body,
       cleanup: () => {
         if (location.hash !== `#/history/${id}`) editing = null;
@@ -101,19 +99,23 @@ export const detail = {
   },
 };
 
-function entryCard(s, e, ei, isEditing) {
+function extrasLine(s) {
+  const parts = [s.extras?.neck ? 'Neck' : null, s.extras?.cardio ? `${CARDIO[s.extras.cardio]?.name ?? 'Cardio'} cardio` : null].filter(Boolean);
+  if (!parts.length) return null;
+  return h('div', { class: 'entry' },
+    h('span', { class: 'slot' }, icon('check', 18)),
+    h('div', { class: 'grow strong', text: `${parts.join(' and ')} done` }),
+  );
+}
+
+function entryCard(s, e, ei) {
   const ex = getExercise(e.exerciseId);
   const card = h('section', { class: 'card stack' },
-    h('div', {},
-      h('h3', { text: ex.name }),
-      h('div', { class: 'small muted', text: [ex.muscle, ex.equipment].filter(Boolean).join(' · ') }),
+    h('div', { class: 'row' },
+      e.slot ? h('span', { class: 'slot', text: e.slot }) : null,
+      h('h3', { class: 'grow', text: ex.name }),
     ),
   );
-  if (!isEditing) {
-    card.append(h('div', { class: 'hist-sets tnum', text: e.sets.map((x) => fmtSet(x, ex.type, s.unit)).join(' · ') }));
-    if (e.note) card.append(h('p', { class: 'small muted', text: `“${e.note}”` }));
-    return card;
-  }
   const grid = h('div', { class: 'edit-sets' },
     h('span', { class: 'small muted', text: '#' }),
     h('span', { class: 'small muted', text: s.unit.toUpperCase() }),

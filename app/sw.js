@@ -1,6 +1,6 @@
 // Offline support: cache the app shell, serve it cache-first.
 // Bump VERSION whenever any file below changes so phones pick up the update.
-const VERSION = 'lift-log-v1';
+const VERSION = 'lift-log-v2';
 const FILES = [
   './',
   './index.html',
@@ -10,6 +10,8 @@ const FILES = [
   './js/chart.js',
   './js/data.js',
   './js/dom.js',
+  './js/figures.js',
+  './js/schedule.js',
   './js/stats.js',
   './js/store.js',
   './js/workout.js',
@@ -17,9 +19,14 @@ const FILES = [
   './js/views/picker.js',
   './js/views/plan.js',
   './js/views/progress.js',
-  './js/views/session.js',
   './js/views/settings.js',
+  './js/views/summary.js',
   './js/views/train.js',
+  './fonts/barlow-latin-400-normal.woff2',
+  './fonts/barlow-latin-500-normal.woff2',
+  './fonts/barlow-latin-600-normal.woff2',
+  './fonts/barlow-condensed-latin-600-normal.woff2',
+  './fonts/barlow-condensed-latin-700-normal.woff2',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',

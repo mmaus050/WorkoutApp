@@ -1,40 +1,33 @@
-# Lift Log: workout tracker
+# Lift Log: Strength & Power Plan
 
-A phone app for running your workout plan. Tap **Start**, and it takes you through each exercise one at a time. Log the weight and reps for every set, rest with a built-in timer, and watch your progress on graphs.
+A phone app that runs a timed, 4-day strength and power plan. Each day is a full-body hour laid out as a timeline, like a session sheet on a gym clipboard: a plate-coloured time bar, clock times down the side, and a moving lifter figure for every exercise. Press **Start** and a clock at the bottom beeps when each set is due. Tap the reps you get, and the app tracks your weights, moves them up when you've earned it, and graphs your progress.
 
 It's an installable web app (PWA). You add it to your home screen from the browser, and it then opens full-screen like a normal app and **works offline in the gym**. No App Store needed. It works on iPhone and Android.
 
+## The plan
+
+Four full-body days, each exactly 60 minutes: 5 minutes of warm-up, 35 of lifting, 20 of cardio. Every session runs on one rule: **start each set 4:00 after the previous set of that exercise started.** Each day opens with one superset of two lifts that don't share muscles. Then come two single lifts, 90 seconds of neck work, and cardio.
+
+| Day | Superset (4 rounds) | B (3 sets) | C (3 sets) | Neck | Cardio |
+|---|---|---|---|---|---|
+| **1 · Mon · Bench** (red) | Bench Press + Weighted Pull-Up | Weighted Dip | Single-Leg KB Deadlift | Hand-resistance holds | Zone 2 |
+| **2 · Tue · Squat** (blue) | Back Squat + Chin-Up | Romanian Deadlift | Incline DB Press | Plate curls and extensions | Sprints |
+| **3 · Thu · Close-Grip** (yellow) | Close-Grip Bench + Chest-Supported DB Row | JM Press | Bulgarian Split Squat | Hand-resistance holds | Zone 2 |
+| **4 · Fri · Power** (green) | Trap-Bar Deadlift + Incline DB Press | Heavy DB Shrug | DB Lateral Raise (×5) | Plate curls and extensions | VO₂ intervals |
+
+Lifts are 3–5 reps. The timeline is 0:00 warm-up and ramp sets (with a primer: med-ball pass, box jump or plyo push-up), 5:00 superset, 19:30 B, 29:00 C, 38:00 neck, 40:00 cardio, 60:00 done. The goal it's built around is a 225×5 bench, with chest and arm size, a strong posterior chain and neck, and athletic power.
+
 ## Features
 
-- **Start a day.** The home screen suggests the next day in your rotation. One tap starts it.
-- **Guided workout.** Each exercise shows its target sets, reps and rest, plus what you lifted last time.
-  - Weights from last time are filled in for you. Type a new weight in set 1 and it carries down to the rest of the sets.
-  - Tap ✓ to log a set. A rest timer starts on its own (+15 s / −15 s / skip), then beeps and vibrates when rest is over.
-  - **Progressive overload.** If you hit the top of the rep range on every set last time, the weight goes up a step (5 lb or 2.5 kg).
-  - Mid-workout you can swap, add, reorder or remove exercises, and add or remove sets.
-  - The screen stays awake during a workout. If you close the app, your workout is still there when you come back.
-- **Summary.** At the end you get the duration, sets, reps and volume, plus any **new personal records**.
-- **History.** Every workout is saved. You can view it, fix typos in past sets, or delete it.
-- **Progress graphs.**
-  - Per exercise: estimated 1-rep max, top set, or volume. Bodyweight exercises show reps and timed ones show seconds. Ranges are 1M / 3M / 6M / 1Y / All.
-  - Personal records and a session log for each exercise.
-  - Workouts per week and volume per week for the last 12 weeks.
-- **Editable plan.** Rename days, add or remove days, and change any exercise's sets, reps and rest. You can also add **custom exercises**.
-- **Exercise library** with 60 exercises: the 25 in the default plan plus 35 more. Every muscle group is covered, including core and neck.
-- **Your data stays on your phone.** You can save a backup file, restore from one, or export a spreadsheet (CSV). There are pound/kilogram units and dark/light themes.
-
-### Default plan: 4-Day Upper / Lower
-
-| Day | Exercises |
-|---|---|
-| Upper A (Strength) | Bench Press 4×5 · Barbell Row 4×6 · Overhead Press 3×8 · Pull-Up 3×6-10 · DB Curl 3×10-12 · Triceps Pushdown 3×10-12 |
-| Lower A (Strength) | Back Squat 4×5 · Romanian Deadlift 3×8 · Walking Lunge 3×10 · Leg Curl 3×12 · Standing Calf Raise 4×12 · Plank 3×45s |
-| Upper B (Hypertrophy) | Incline DB Press 3×8-10 · Lat Pulldown 3×10-12 · Seated Cable Row 3×10-12 · Lateral Raise 3×12-15 · Face Pull 3×15 · Hammer Curl 3×12 · Overhead Triceps Ext. 3×12 |
-| Lower B (Hypertrophy) | Deadlift 3×5 · Leg Press 3×10-12 · Bulgarian Split Squat 3×10 · Hip Thrust 3×10 · Seated Calf Raise 3×15 · Hanging Leg Raise 3×12 |
-
-You can change all of this on the **Plan** tab. To make a different plan the built-in default, edit `app/js/data.js`.
-
-**Extra exercises in the library:** Incline Barbell Bench, DB Bench Press, Cable Fly, Pec Deck, Push-Up, Dip, T-Bar Row, Single-Arm DB Row, Chin-Up, DB Shrug, Seated DB Shoulder Press, Arnold Press, Reverse DB Fly, Barbell Curl, Preacher Curl, Skull Crusher, Close-Grip Bench, Front Squat, Goblet Squat, Hack Squat, Leg Extension, DB Step-Up, Good Morning, Glute Bridge, Side Plank, Cable Crunch, Ab Wheel Rollout, Russian Twist, Dead Bug, Pallof Press, Neck Flexion, Neck Extension, Kettlebell Swing, Farmer's Carry, Box Jump.
+- **Day pages** with the hour bar, the warm-up ramp (worked out from your working weight), exercise cards with cues and animated figures, and a row of rep buttons (3 / 4 / 5 / …) for every set.
+- **Session clock.** Start, pause, resume. It beeps twice (and vibrates) when each set is due, highlights the current set, and can scroll to it. The screen stays awake while it runs. Close the app and your workout is still there when you come back.
+- **Double progression, done for you.** Keep the weight until every set hits the top of the range, then the app moves it up when you finish: +5 lb for bench presses, +10 lb for squats and deadlifts, +2.5–5 lb for weighted pull-ups and dips, the next size for dumbbells and kettlebells.
+- **Summary** with time, sets, reps, volume, the weights moving up next time, and **new personal records**.
+- **History.** Every workout is saved. You can view it, fix past sets, or delete it.
+- **Progress graphs** per exercise: estimated 1-rep max, top set, volume, or added weight for pull-ups and dips. Also personal records, a session log, and workouts or volume per week.
+- **Plan tab** with the guide (weekly layout, progression, deloads, busy-gym tips, neck notes) and an editor for each day: swap exercises, make or break supersets, change sets, reps and timing, add or remove blocks, and pick the weekday and colour. A live total shows whether the day still fits the hour.
+- **Exercise library** with 59 exercises: the 20 in the plan plus 39 more to swap in. You can also add your own.
+- **Your data stays on your phone.** You can save a backup file, restore from one, or export a spreadsheet (CSV). There are pound/kilogram units and light/dark themes.
 
 ## Put it on your phone
 
@@ -48,6 +41,8 @@ The app needs to be served from a web address (HTTPS) once. After that it lives 
 2. **Settings → Pages → Build and deployment → Source: GitHub Actions.**
 3. Merge this branch into `main`, or run the workflow from the **Actions** tab.
 4. The app will be at **`https://<your-github-username>.github.io/WorkoutApp/`**.
+
+Quicker option: set **Source: Deploy from a branch**, pick your branch and the **/ (root)** folder, and save. The app is then at **`https://<your-github-username>.github.io/WorkoutApp/app/`**, and every push to that branch updates it.
 
 **Netlify Drop (no GitHub settings).** Download this repo, go to <https://app.netlify.com/drop>, and drag the **`app`** folder onto the page. It gives you an HTTPS link in a few seconds.
 
@@ -69,7 +64,7 @@ npm start          # serve app/ at http://localhost:8080
 ```
 
 ```bash
-npm test           # unit tests for the stats / progress math
+npm test           # unit tests for the schedule and the stats / progress math
 ```
 
 ```bash
@@ -80,13 +75,15 @@ When you change any file in `app/`, bump `VERSION` in `app/sw.js` so installed c
 
 ```
 app/
-  index.html, manifest.webmanifest, sw.js, icons/
+  index.html, manifest.webmanifest, sw.js, icons/, fonts/ (Barlow, OFL)
   css/app.css
-  js/app.js        routing, tab bar, rest timer, wake lock
-  js/data.js       exercise library + default plan
+  js/app.js        routing, tab bar, session clock bar, beeps, wake lock
+  js/data.js       exercise library, cardio types, default plan
+  js/schedule.js   turns a day into its timed session (pure functions)
+  js/figures.js    animated lifter figures
   js/store.js      saved state (localStorage), backup/restore
-  js/stats.js      1RM, PRs, history, weekly totals (pure functions)
-  js/workout.js    the workout in progress
+  js/stats.js      1RM, PRs, progression, weekly totals (pure functions)
+  js/workout.js    the workout in progress, working weights
   js/chart.js      SVG line + column charts
-  js/views/        train, session (runner + summary), history, progress, plan, settings, picker
+  js/views/        train (day pages), summary, history, progress, plan, settings, picker
 ```
