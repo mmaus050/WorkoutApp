@@ -69,11 +69,24 @@ try {
   await page.getByLabel('Weighted Pull-Up Added weight (lb)').fill('25');
   await tapReps(page, 'A1', [5, 5, 5, 5]);
   await tapReps(page, 'A2', [5, 5, 4, 4]);
-  await tapReps(page, 'B', [5, 4, 4]);
+  await tapReps(page, 'B', [7, 6, 5]);
+  await page.getByText('Every set hit 5+. Add 5 lb next time.').waitFor();
   await page.getByLabel('Single-Leg KB Deadlift Kettlebell (lb)').fill('53');
   await tapReps(page, 'C', [4, 4, 4]);
   await page.getByText('All 5s. Add 5 lb next time (185 → 190 lb).').waitFor();
   await page.getByText('Same weight next time (25 lb), and beat these reps.').waitFor();
+
+  step = 'rep strip opens on the target and keeps big sets in view';
+  const view = (slot, i, v) => round(page, slot, i).evaluate((g, v) => {
+    const btn = g.querySelector(`[data-v="${v}"]`);
+    const a = g.getBoundingClientRect();
+    const b = btn.getBoundingClientRect();
+    return b.left >= a.left - 1 && b.right <= a.right + 1;
+  }, v);
+  assert.ok(await view('A1', 2, 3), '3 is the first button showing');
+  await page.reload();
+  await round(page, 'B', 1).waitFor();
+  assert.ok(await view('B', 1, 7), 'a logged 7 stays in view after reload');
 
   step = 'session clock';
   await page.locator('#go').click();
@@ -178,7 +191,11 @@ try {
   for (const hash of ['#/day/day4', '#/plan', '#/plan/day2', '#/settings']) {
     await page.goto(base + hash);
     await page.waitForTimeout(150);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const overflow = await page.evaluate(() => {
+      const w = document.documentElement.clientWidth;
+      const wide = [...document.querySelectorAll('#view *')].filter((el) => el.getBoundingClientRect().right > w + 0.5 && !el.closest('.rp'));
+      return Math.max(document.documentElement.scrollWidth - w, wide.length ? Math.max(...wide.map((el) => el.getBoundingClientRect().right)) - w : 0);
+    });
     assert.ok(overflow <= 0, `${hash} overflows by ${overflow}px`);
   }
   await page.goto(base + '#/day/day4');

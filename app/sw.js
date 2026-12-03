@@ -1,6 +1,6 @@
 // Offline support: cache the app shell, serve it cache-first.
 // Bump VERSION whenever any file below changes so phones pick up the update.
-const VERSION = 'lift-log-v2';
+const VERSION = 'lift-log-v3';
 const FILES = [
   './',
   './index.html',

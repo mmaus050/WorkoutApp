@@ -52,14 +52,11 @@ export function rampSets(exId, unit) {
   });
 }
 
-/** Rep buttons for a target like "3-5" → [3,4,5]; "5" → [3,4,5]; "8-12" → [8..12]. */
+/** Rep buttons for a set: 1 up to well past the target ("3-5" → 1–10, "8-12" → 1–17). */
 export function repChoices(reps) {
-  const { min, max } = parseReps(reps);
-  if (!max) return [3, 4, 5];
-  const lo = Math.max(1, Math.min(min, max - 2));
-  const n = max - lo + 1;
-  if (n <= 5) return Array.from({ length: n }, (_, i) => lo + i);
-  return [lo, Math.round(lo + (max - lo) / 3), Math.round(lo + (2 * (max - lo)) / 3), max];
+  const { max } = parseReps(reps);
+  const top = Math.max(10, (max || 5) + 5);
+  return Array.from({ length: top }, (_, i) => i + 1);
 }
 
 // ---- Session lifecycle -----------------------------------------------------------

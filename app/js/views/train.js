@@ -6,7 +6,7 @@ import { getState, getExercise, update } from '../store.js';
 import { CARDIO, WEEKDAYS } from '../data.js';
 import { schedule, slotLabels, fmtClock, doseText } from '../schedule.js';
 import { figure } from '../figures.js';
-import { lastPerformance } from '../stats.js';
+import { lastPerformance, parseReps } from '../stats.js';
 import * as W from '../workout.js';
 import { pickExercise } from './picker.js';
 
@@ -252,11 +252,12 @@ function liftStep(ctx, blk, b) {
 
   const rows = h('div', { class: 'sets' });
   const choices = W.repChoices(blk.reps);
+  const target = parseReps(blk.reps);
   sets.forEach((t, i) => {
     rows.append(
       h('div', { class: 'set', id: `row-${b}-${i}` },
         h('div', { class: 'st' }, h('b', { class: 't', text: fmtClock(t) }), h('span', { class: 'n', text: `${superset ? 'Round' : 'Set'} ${i + 1}` })),
-        h('div', { class: 'lifts' }, blk.items.map((exId, k) => repGroup(ctx, b, i, exId, labels.items[k], choices))),
+        h('div', { class: 'lifts' }, blk.items.map((exId, k) => repGroup(ctx, b, i, exId, labels.items[k], choices, target))),
       ),
     );
   });
@@ -273,20 +274,36 @@ function liftStep(ctx, blk, b) {
   ];
 }
 
-function repGroup(ctx, b, i, exId, label, choices) {
+function repGroup(ctx, b, i, exId, label, choices, target) {
+  const lo = target.min ?? 3;
+  const hi = target.max ?? 5;
   const group = h('div', { class: 'rp', role: 'group', 'aria-label': `${label} reps, ${i + 1}` });
-  const draw = () => {
-    clear(group);
-    const got = ctx.live ? W.loggedReps(b, i, exId, ctx.live) : null;
-    for (const v of choices) {
-      group.append(h('button', { type: 'button', 'aria-pressed': String(got === v), 'aria-label': `${label} ${v} reps`, onclick: () => tap(v) }, String(v)));
-    }
-    const other = got != null && !choices.includes(got);
-    group.append(h('button', {
-      type: 'button', class: 'other', 'aria-pressed': String(other), 'aria-label': `${label} other rep count`,
-      onclick: () => askReps(label, (v) => tap(v)),
-    }, other ? String(got) : '…'));
+  const got = () => (ctx.live ? W.loggedReps(b, i, exId, ctx.live) : null);
+  const buttons = choices.map((v) =>
+    h('button', {
+      type: 'button', class: v < lo || v > hi ? 'x' : null, 'data-v': v,
+      'aria-label': `${label} ${v} reps`, onclick: () => tap(v),
+    }, String(v)));
+  const other = h('button', { type: 'button', class: 'other', 'aria-label': `${label} other rep count`, onclick: () => askReps(label, (v) => tap(v)) });
+  group.append(...buttons, other);
+
+  const mark = () => {
+    const r = got();
+    buttons.forEach((btn, k) => btn.setAttribute('aria-pressed', String(choices[k] === r)));
+    const custom = r != null && !choices.includes(r);
+    other.setAttribute('aria-pressed', String(custom));
+    other.textContent = custom ? String(r) : '…';
   };
+  mark();
+
+  // Start scrolled to the target range, or far enough along to show the logged count.
+  const r = got();
+  const first = r == null ? lo : r < lo ? r : r > hi ? Math.max(lo, r - 2) : lo;
+  requestAnimationFrame(() => {
+    const btn = buttons[first - 1];
+    if (btn) group.scrollLeft = btn.offsetLeft - (buttons[0]?.offsetLeft ?? 0);
+  });
+
   const tap = async (v) => {
     if (!ctx.live) {
       if (!(await ensureSession(ctx.dayId))) return;
@@ -301,10 +318,9 @@ function repGroup(ctx, b, i, exId, label, choices) {
       document.querySelector(`input[aria-label^="${CSS.escape(W.nameOf(exId))}"]`)?.focus();
       return;
     }
-    draw();
+    mark();
     ctx.redrawProg?.();
   };
-  draw();
   return h('div', { class: 'lift' }, h('span', { text: label }), group);
 }
 
@@ -367,6 +383,8 @@ function cardioStep(ctx, blk, b) {
   ];
 }
 
+const allSame = (arr) => arr.every((v) => v === arr[0]);
+
 function doneStep(ctx) {
   const box = h('div', { class: 'prog' });
   const draw = () => {
@@ -384,7 +402,7 @@ function doneStep(ctx) {
       else if (x.verdict.status === 'up') {
         up = true;
         vd = W.hasWeightBox(x.exId) && inc
-          ? `All ${x.reps[0]}s. Add ${inc} ${ctx.unit} next time${w !== '' ? ` (${w} → ${Number(w) + inc} ${ctx.unit})` : ''}.`
+          ? `${allSame(x.reps) ? `All ${x.reps[0]}s` : `Every set hit ${parseReps(x.target).max ?? 5}+`}. Add ${inc} ${ctx.unit} next time${w !== '' ? ` (${w} → ${Number(w) + inc} ${ctx.unit})` : ''}.`
           : 'All reps hit. Make it harder next time.';
       } else vd = `Same weight next time${w !== '' ? ` (${w} ${ctx.unit})` : ''}, and beat these reps.`;
       box.append(h('div', { class: 'pr' },

@@ -195,7 +195,10 @@ table { border-collapse: collapse; }
 .ticks span:first-child { transform: none; }
 .ticks span:last-child { transform: translateX(-100%); }
 
-.tl { list-style: none; margin: 0; padding-top: clamp(24px, 3vw, 40px); padding-bottom: 32px; }
+.tl {
+  list-style: none; margin: 0; padding-top: clamp(24px, 3vw, 40px); padding-bottom: 32px;
+  padding-left: max(16px, 5vw, calc((100% - 1240px) / 2)); padding-right: max(16px, 5vw, calc((100% - 1240px) / 2));
+}
 .step { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0 22px; }
 .when { text-align: right; padding-top: 2px; }
 .when .t { display: block; font: 700 clamp(32px, 3.6vw, 44px)/1 var(--cond); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -237,13 +240,21 @@ table { border-collapse: collapse; }
 .st .t { display: block; font: 700 23px/1 var(--cond); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .st .n { font-size: 14px; color: var(--mute); white-space: nowrap; }
 .lifts { display: flex; flex-wrap: wrap; gap: 8px 22px; }
-.lift { display: flex; align-items: center; gap: 8px; }
+.lift { flex: 1 1 280px; display: flex; align-items: center; gap: 8px; }
 .lift > span { min-width: 1.7em; font: 700 16px var(--cond); color: var(--dink); }
-.rp { display: flex; gap: 5px; }
-.rp button {
-  width: 44px; height: 44px; padding: 0; border: 2px solid var(--rule); border-radius: 8px;
-  background: var(--bg); color: var(--ink); font: 700 19px var(--cond);
+.rp {
+  position: relative; flex: 1; display: flex; gap: 5px;
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  padding-right: 18px;
 }
+.rp::-webkit-scrollbar { display: none; }
+.rp button {
+  flex: none; width: 44px; height: 44px; padding: 0; border: 2px solid var(--rule); border-radius: 8px;
+  background: var(--bg); color: var(--ink); font: 700 19px var(--cond); scroll-snap-align: start;
+}
+.rp button.x { color: var(--mute); font-weight: 600; }
 .rp button[aria-pressed='true'] { background: var(--day); border-color: var(--day); color: var(--on); }
 .rp .other { color: var(--mute); }
 
@@ -513,7 +524,6 @@ textarea.input { min-height: 70px; resize: vertical; }
 }
 @media (max-width: 360px) {
   .rp { gap: 4px; }
-  .rp button { width: 40px; }
   .daytab b { font-size: 18px; }
 }
 
