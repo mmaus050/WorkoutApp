@@ -1,0 +1,95 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  e1rm, parseReps, exerciseHistory, personalRecords, lastPerformance,
+  suggestWeight, sessionSummary, sessionPRs, weeklyTotals, weekStreak, nextDayId, convert,
+} from '../app/js/stats.js';
+import { EXERCISES, DEFAULT_PLAN } from '../app/js/data.js';
+
+const DAY = 86400000;
+const t0 = new Date(2026, 10, 2, 9).getTime(); // Mon Nov 2 2026, 09:00 local
+
+const sess = (id, start, unit, entries, dayId = 'day1') => ({
+  id, dayId, dayName: dayId, unit, startedAt: start, finishedAt: start + 3600000,
+  entries: entries.map(([exerciseId, sets]) => ({ exerciseId, sets: sets.map(([w, r]) => ({ w, r, done: true })) })),
+});
+
+test('library has the plan exercises plus at least 10 more', () => {
+  const ids = new Set(EXERCISES.map((e) => e.id));
+  assert.equal(ids.size, EXERCISES.length, 'exercise ids are unique');
+  const planIds = new Set(DEFAULT_PLAN.days.flatMap((d) => d.exercises.map((x) => x.exerciseId)));
+  for (const id of planIds) assert.ok(ids.has(id), `plan exercise ${id} exists in library`);
+  assert.ok(ids.size - planIds.size >= 10, `extra exercises: ${ids.size - planIds.size}`);
+});
+
+test('parseReps handles ranges, singles and junk', () => {
+  assert.deepEqual(parseReps('8-10'), { min: 8, max: 10 });
+  assert.deepEqual(parseReps('5'), { min: 5, max: 5 });
+  assert.deepEqual(parseReps(''), { min: null, max: null });
+});
+
+test('e1rm uses Epley and returns the weight for singles', () => {
+  assert.equal(e1rm(100, 1), 100);
+  assert.equal(Math.round(e1rm(100, 10)), 133);
+  assert.equal(e1rm(0, 5), 0);
+});
+
+test('exercise history, records and unit conversion', () => {
+  const sessions = [
+    sess('a', t0, 'lb', [['bench_press', [[135, 8], [145, 6]]]]),
+    sess('b', t0 + 3 * DAY, 'kg', [['bench_press', [[70, 5]]]]),
+  ];
+  const hist = exerciseHistory(sessions, 'bench_press', 'lb');
+  assert.equal(hist.length, 2);
+  assert.equal(hist[0].topWeight, 145);
+  assert.equal(hist[0].volume, 135 * 8 + 145 * 6);
+  assert.equal(Math.round(hist[1].topWeight), Math.round(convert(70, 'kg', 'lb')));
+  const rec = personalRecords(hist);
+  assert.equal(rec.topWeight.value, hist[1].topWeight);
+});
+
+test('unchecked or empty sets are ignored', () => {
+  const s = sess('a', t0, 'lb', [['bench_press', [[135, 8]]]]);
+  s.entries[0].sets.push({ w: 200, r: 5, done: false }, { w: 50, r: 0, done: true });
+  assert.equal(sessionSummary(s).sets, 1);
+  assert.equal(exerciseHistory([s], 'bench_press', 'lb')[0].topWeight, 135);
+});
+
+test('lastPerformance and progressive-overload suggestion', () => {
+  const sessions = [
+    sess('a', t0, 'lb', [['bench_press', [[135, 5], [135, 5], [135, 4]]]]),
+    sess('b', t0 + 2 * DAY, 'lb', [['bench_press', [[135, 5], [135, 5], [135, 5]]]]),
+  ];
+  const last = lastPerformance(sessions, 'bench_press');
+  assert.equal(last.date, t0 + 2 * DAY);
+  assert.deepEqual(suggestWeight(last, '5', 5), { weight: 140, from: 135 });
+  assert.equal(suggestWeight(lastPerformance(sessions, 'bench_press', t0 + DAY), '5', 5), null);
+  assert.equal(suggestWeight(last, '6-8', 5), null);
+});
+
+test('session PRs compare against earlier sessions only', () => {
+  const sessions = [
+    sess('a', t0, 'lb', [['bench_press', [[135, 5]]], ['pull_up', [[0, 8]]]]),
+    sess('b', t0 + 2 * DAY, 'lb', [['bench_press', [[140, 5]]], ['pull_up', [[0, 10]]], ['deadlift', [[225, 5]]]]),
+  ];
+  const types = { bench_press: 'weight', pull_up: 'bodyweight', deadlift: 'weight' };
+  const prs = sessionPRs(sessions[1], sessions, (id) => types[id]);
+  assert.deepEqual(prs.map((p) => [p.exerciseId, p.kind, p.value]), [['bench_press', 'weight', 140], ['pull_up', 'reps', 10]]);
+  assert.deepEqual(sessionPRs(sessions[0], sessions, (id) => types[id]), []);
+});
+
+test('weekly totals, streaks and next day', () => {
+  const sessions = [
+    sess('a', t0, 'lb', [['bench_press', [[100, 10]]]], 'day1'),
+    sess('b', t0 + 7 * DAY, 'lb', [['bench_press', [[100, 10]]]], 'day2'),
+    sess('c', t0 + 8 * DAY, 'lb', [['bench_press', [[100, 10]]]], 'day3'),
+  ];
+  const now = t0 + 9 * DAY;
+  const weeks = weeklyTotals(sessions, 3, now);
+  assert.deepEqual(weeks.map((w) => w.count), [0, 1, 2]);
+  assert.equal(weeks[2].volume, 2000);
+  assert.equal(weekStreak(sessions, now), 2);
+  assert.equal(weekStreak(sessions, now + 14 * DAY), 0);
+  assert.equal(nextDayId(DEFAULT_PLAN, sessions), 'day4');
+  assert.equal(nextDayId(DEFAULT_PLAN, []), 'day1');
+});

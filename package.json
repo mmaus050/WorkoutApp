@@ -1,0 +1,12 @@
+{
+  "name": "lift-log",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Installable workout tracker (PWA): run your plan, log sets, graph progress.",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/stats.test.mjs",
+    "test:e2e": "node tests/smoke.mjs"
+  }
+}
