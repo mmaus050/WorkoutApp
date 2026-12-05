@@ -1,6 +1,6 @@
 // Post-workout summary: time, totals, PRs, and the weights that moved up.
 
-import { h, icon, fmtSet, fmtWeight, fmtCompact, fmtDuration, fmtDate, fmtNum } from '../dom.js';
+import { h, icon, fmtSetList, fmtReps, fmtWeight, fmtCompact, fmtDuration, fmtDate, fmtNum } from '../dom.js';
 import { getState, getExercise } from '../store.js';
 import { sessionSummary, sessionPRs } from '../stats.js';
 import { CARDIO } from '../data.js';
@@ -41,15 +41,15 @@ export function prList(prs, unit) {
   );
 }
 
-/** "A1 Bench Press — 185 × 5 5 5 4" style recap of one entry. */
+/** "A1 Bench Press — 185 × 5 5 5 4" (or "53 × L 5 5 4 · R 5 4 4" one side at a time) recap of one entry. */
 export function entryLine(e, unit) {
   const ex = getExercise(e.exerciseId);
   const sameW = e.sets.every((s) => s.w === e.sets[0].w);
   const sets = sameW && e.sets[0].w && ex.type === 'weight'
-    ? `${fmtWeight(e.sets[0].w)} ${unit} × ${e.sets.map((s) => s.r).join(' ')}`
+    ? `${fmtWeight(e.sets[0].w)} ${unit} × ${fmtReps(e.sets)}`
     : sameW && ex.type === 'bodyweight'
-      ? `${e.sets[0].w ? `+${fmtWeight(e.sets[0].w)} ${unit}` : 'BW'} × ${e.sets.map((s) => s.r).join(' ')}`
-      : e.sets.map((s) => fmtSet(s, ex.type, unit)).join(', ');
+      ? `${e.sets[0].w ? `+${fmtWeight(e.sets[0].w)} ${unit}` : 'BW'} × ${fmtReps(e.sets)}`
+      : fmtSetList(e.sets, ex.type, unit);
   return h('div', { class: 'entry' },
     e.slot ? h('span', { class: 'slot', text: e.slot }) : null,
     h('div', { class: 'grow' },

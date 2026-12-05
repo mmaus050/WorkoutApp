@@ -122,19 +122,22 @@ function entryCard(s, e, ei) {
     h('span', { class: 'small muted', text: ex.type === 'time' ? 'SEC' : 'REPS' }),
     h('span'),
   );
+  const perSide = {}; // sets logged one side at a time are numbered per side: 1 L, 1 R, 2 L…
   e.sets.forEach((set, si) => {
+    const n = set.side ? (perSide[set.side] = (perSide[set.side] ?? 0) + 1) : si + 1;
+    const name = `Set ${n}${set.side ? ` ${set.side === 'L' ? 'left' : 'right'}` : ''}`;
     grid.append(
-      h('span', { class: 'set-n', text: String(si + 1) }),
+      h('span', { class: 'set-n', text: set.side ? `${n} ${set.side}` : String(n) }),
       h('input', {
-        class: 'set-input', inputmode: 'decimal', value: String(set.w ?? ''), 'aria-label': `Set ${si + 1} weight`,
+        class: 'set-input', inputmode: 'decimal', value: String(set.w ?? ''), 'aria-label': `${name} weight`,
         oninput: (ev) => { set.w = Number(ev.target.value.replace(',', '.')) || 0; save(); },
       }),
       h('input', {
-        class: 'set-input', inputmode: 'numeric', pattern: '[0-9]*', value: String(set.r ?? ''), 'aria-label': `Set ${si + 1} reps`,
+        class: 'set-input', inputmode: 'numeric', pattern: '[0-9]*', value: String(set.r ?? ''), 'aria-label': `${name} reps`,
         oninput: (ev) => { set.r = Number(ev.target.value.replace(/\D/g, '')) || 0; save(); },
       }),
       h('button', {
-        class: 'icon-btn sm', 'aria-label': `Delete set ${si + 1}`,
+        class: 'icon-btn sm', 'aria-label': `Delete ${name.toLowerCase()}`,
         onclick: () => update((st) => {
           const sess = st.sessions.find((x) => x.id === s.id);
           sess.entries[ei].sets.splice(si, 1);

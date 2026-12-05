@@ -117,7 +117,7 @@ export function allExercises() {
 
 const KIND_OF = { weight: 'bb', bodyweight: 'bw', time: 'none' };
 
-export function addCustomExercise({ name, muscle, equipment, type }) {
+export function addCustomExercise({ name, muscle, equipment, type, lr = false }) {
   const exercise = {
     id: 'c_' + uid(),
     name: name.trim(),
@@ -127,6 +127,7 @@ export function addCustomExercise({ name, muscle, equipment, type }) {
     kind: KIND_OF[type] ?? 'bb',
     inc: [5, 2.5],
     cues: [],
+    ...(lr ? { lr: true, per: 'per side' } : {}), // logged left and right
   };
   update((s) => {
     s.customExercises = [...s.customExercises, exercise];

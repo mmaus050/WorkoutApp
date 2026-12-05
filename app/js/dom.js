@@ -146,6 +146,24 @@ export function fmtSet(set, type, unit) {
   return `${fmtWeight(w)}×${set.r}`;
 }
 
+/** Sets grouped by side ([['L', sets], ['R', sets]]) when they were logged left and right, else [[null, sets]]. */
+export function sideGroups(sets) {
+  if (!sets.some((x) => x.side)) return [[null, sets]];
+  return ['L', 'R'].map((k) => [k, sets.filter((x) => x.side === k)]).filter(([, list]) => list.length);
+}
+
+const sided = (sets, each, sep) => sideGroups(sets).map(([k, list]) => (k ? `${k} ` : '') + list.map(each).join(sep)).join(' · ');
+
+/** Reps per set: "5 5 4", or "L 5 5 4 · R 5 4 4" for a lift done one side at a time. Unlogged sets show "–". */
+export function fmtReps(sets) {
+  return sided(sets, (x) => x.r ?? '–', ' ');
+}
+
+/** "185×5, 175×5", or "L 53×5, 53×4 · R 53×5, 53×5" for a lift done one side at a time. */
+export function fmtSetList(sets, type, unit) {
+  return sided(sets, (x) => fmtSet(x, type, unit), ', ');
+}
+
 // ---- Overlays ---------------------------------------------------------------
 
 /** Bottom sheet. Returns a close() function. */

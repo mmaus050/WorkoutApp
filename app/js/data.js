@@ -6,6 +6,8 @@
 //         kb kettlebell, bw added weight, none = not loaded (primers, holds)
 // inc   – progression step [lb, kg] once every set hits the top of the rep range
 // fig   – animated lifter figure (see figures.js)
+// lr    – one arm or leg at a time: each set gets a left row and a right row
+// per   – shown after the dose ("3 × 3–5 per leg")
 
 export const MUSCLES = [
   'Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps',
@@ -34,7 +36,7 @@ export const EXERCISES = [
     'Triceps exercise 1 of 3.',
     'Slight forward lean, shoulders down, elbows to about 90°.',
     'Dumbbell between your feet.'] }),
-  ex('sl_kb_deadlift', 'Single-Leg KB Deadlift', 'Hamstrings', 'Kettlebell', 'weight', { fig: 'sldl', per: 'per leg', cues: [
+  ex('sl_kb_deadlift', 'Single-Leg KB Deadlift', 'Hamstrings', 'Kettlebell', 'weight', { fig: 'sldl', lr: true, per: 'per leg', cues: [
     'Kettlebell in the hand opposite the working leg.',
     'Hips square, back flat, free leg in line with your body.'] }),
   ex('back_squat', 'Back Squat', 'Quads', 'Barbell', 'weight', { fig: 'squat', inc: LOWER, cues: [
@@ -59,7 +61,7 @@ export const EXERCISES = [
   ex('jm_press', 'JM Press', 'Triceps', 'Barbell', 'weight', { fig: 'jm', cues: [
     'Triceps exercise 3 of 3. Strip the close-grip bar down and start light.',
     'Elbows point forward; lower the bar toward your chin, then press back up.'] }),
-  ex('bulgarian_split_squat', 'Bulgarian Split Squat', 'Quads', 'Dumbbell', 'weight', { fig: 'bss', per: 'per leg', cues: [
+  ex('bulgarian_split_squat', 'Bulgarian Split Squat', 'Quads', 'Dumbbell', 'weight', { fig: 'bss', lr: true, per: 'per leg', cues: [
     'Rear foot on a bench, dumbbells in your hands.',
     'Drop the back knee toward the floor.'] }),
   ex('trap_bar_deadlift', 'Trap-Bar Deadlift', 'Hamstrings', 'Barbell', 'weight', { fig: 'trapbar', inc: LOWER, cues: [
@@ -102,7 +104,7 @@ export const EXERCISES = [
   ex('push_up', 'Push-Up', 'Chest', 'Bodyweight', 'bodyweight'),
   ex('deadlift', 'Deadlift', 'Back', 'Barbell', 'weight', { inc: LOWER }),
   ex('barbell_row', 'Barbell Row', 'Back', 'Barbell'),
-  ex('db_row', 'Single-Arm Dumbbell Row', 'Back', 'Dumbbell'),
+  ex('db_row', 'Single-Arm Dumbbell Row', 'Back', 'Dumbbell', 'weight', { lr: true, per: 'per arm' }),
   ex('lat_pulldown', 'Lat Pulldown', 'Back', 'Cable'),
   ex('face_pull', 'Face Pull', 'Shoulders', 'Cable'),
   ex('overhead_press', 'Overhead Press', 'Shoulders', 'Barbell'),
@@ -119,7 +121,7 @@ export const EXERCISES = [
   ex('goblet_squat', 'Goblet Squat', 'Quads', 'Dumbbell'),
   ex('leg_press', 'Leg Press', 'Quads', 'Machine', 'weight', { inc: LOWER }),
   ex('walking_lunge', 'Walking Lunge', 'Quads', 'Dumbbell'),
-  ex('step_up', 'Dumbbell Step-Up', 'Quads', 'Dumbbell'),
+  ex('step_up', 'Dumbbell Step-Up', 'Quads', 'Dumbbell', 'weight', { lr: true, per: 'per leg' }),
   ex('good_morning', 'Good Morning', 'Hamstrings', 'Barbell'),
   ex('nordic_curl', 'Nordic Hamstring Curl', 'Hamstrings', 'Bodyweight', 'bodyweight'),
   ex('hip_thrust', 'Barbell Hip Thrust', 'Glutes', 'Barbell', 'weight', { inc: LOWER }),
@@ -127,7 +129,7 @@ export const EXERCISES = [
   ex('standing_calf_raise', 'Standing Calf Raise', 'Calves', 'Machine'),
   ex('hanging_leg_raise', 'Hanging Leg Raise', 'Core', 'Bodyweight', 'bodyweight'),
   ex('ab_wheel', 'Ab Wheel Rollout', 'Core', 'Bodyweight', 'bodyweight'),
-  ex('pallof_press', 'Pallof Press', 'Core', 'Cable'),
+  ex('pallof_press', 'Pallof Press', 'Core', 'Cable', 'weight', { lr: true, per: 'per side' }),
   ex('plank', 'Plank', 'Core', 'Bodyweight', 'time'),
   ex('neck_band', 'Banded Neck Extension', 'Neck', 'Band', 'bodyweight', { kind: 'none' }),
   ex('kb_swing', 'Kettlebell Swing', 'Full body', 'Kettlebell'),

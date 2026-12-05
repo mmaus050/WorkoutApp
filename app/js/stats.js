@@ -31,9 +31,13 @@ export function doneSets(entry) {
   return (entry?.sets ?? []).filter((s) => s.done && Number(s.r) > 0);
 }
 
+/** Keep the side ('L' / 'R') of a set logged one arm or leg at a time. */
+const sideOf = (set) => (set.side ? { side: set.side } : {});
+
 /**
  * Per-session history for one exercise, oldest first, with weights converted to `unit`.
- * Each row: { date, sessionId, sets:[{w,r}], topWeight, topSet, bestE1rm, volume, totalReps, maxReps }.
+ * Each row: { date, sessionId, sets:[{w,r,side?}], topWeight, topSet, bestE1rm, volume, totalReps, maxReps }.
+ * A one-sided lift has a set per side, so its volume and reps count both sides.
  */
 export function exerciseHistory(sessions, exerciseId, unit) {
   const rows = [];
@@ -42,7 +46,7 @@ export function exerciseHistory(sessions, exerciseId, unit) {
     for (const entry of s.entries) {
       if (entry.exerciseId !== exerciseId) continue;
       for (const set of doneSets(entry)) {
-        sets.push({ w: round(convert(Number(set.w) || 0, s.unit, unit)), r: Number(set.r) });
+        sets.push({ w: round(convert(Number(set.w) || 0, s.unit, unit)), r: Number(set.r), ...sideOf(set) });
       }
     }
     if (!sets.length) continue;
@@ -92,7 +96,7 @@ export function lastPerformance(sessions, exerciseId, beforeTime = Infinity) {
     if (s.startedAt >= beforeTime) continue;
     const entry = s.entries.find((e) => e.exerciseId === exerciseId && doneSets(e).length);
     if (entry && (!latest || s.startedAt > latest.date)) {
-      latest = { date: s.startedAt, unit: s.unit, sets: doneSets(entry).map((x) => ({ w: Number(x.w) || 0, r: Number(x.r) })) };
+      latest = { date: s.startedAt, unit: s.unit, sets: doneSets(entry).map((x) => ({ w: Number(x.w) || 0, r: Number(x.r), ...sideOf(x) })) };
     }
   }
   return latest;

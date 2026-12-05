@@ -51,12 +51,14 @@ function csvCell(v) {
 }
 
 function exportCSV() {
-  const rows = [['date', 'workout', 'exercise', 'set', 'weight', 'unit', 'reps_or_seconds', 'note']];
+  const rows = [['date', 'workout', 'exercise', 'set', 'side', 'weight', 'unit', 'reps_or_seconds', 'note']];
   const sessions = [...getState().sessions].sort((a, b) => a.startedAt - b.startedAt);
   for (const s of sessions) {
     for (const e of s.entries) {
+      const perSide = {}; // one-sided lifts: set 1 L, set 1 R, set 2 L…
       e.sets.forEach((x, i) => {
-        rows.push([new Date(s.startedAt).toISOString(), s.dayName, getExercise(e.exerciseId).name, i + 1, x.w, s.unit, x.r, i === 0 ? e.note : '']);
+        const n = x.side ? (perSide[x.side] = (perSide[x.side] ?? 0) + 1) : i + 1;
+        rows.push([new Date(s.startedAt).toISOString(), s.dayName, getExercise(e.exerciseId).name, n, x.side ?? '', x.w, s.unit, x.r, i === 0 ? e.note : '']);
       });
     }
   }

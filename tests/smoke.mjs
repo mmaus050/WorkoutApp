@@ -83,7 +83,15 @@ try {
   await setW('C', 2).fill('44');
   assert.equal(await setW('C', 3).inputValue(), '44', 'later sets follow a changed weight');
   assert.equal(await setW('C', 1).inputValue(), '53');
-  await tapReps(page, 'C', [4, 4, 4]);
+  step = 'one-sided lifts get a left and a right row';
+  assert.equal(await page.locator('#row-3-0 .side').count(), 2, 'two rows per set for a single-leg lift');
+  assert.equal(await page.locator('#row-1-0 .side').count(), 0, 'no side rows for two-sided lifts');
+  assert.deepEqual(await page.locator('#row-3-0 .side .sd').allTextContents(), ['L', 'R']);
+  await tapReps(page, 'C left', [4, 4, 4]);
+  await tapReps(page, 'C right', [4, 4]);
+  await page.locator('.pr', { hasText: 'C: Single-Leg KB Deadlift' }).getByText('5 of 6 logged (3 sets × left and right)').waitFor();
+  await round(page, 'C right', 3).getByRole('button', { name: 'C right 3 reps' }).click();
+  await page.locator('.pr', { hasText: 'C: Single-Leg KB Deadlift' }).getByText('L 4 4 4 · R 4 4 3').waitFor();
   const r4 = page.getByLabel('A1 weight, round 4 (lb)');
   await r4.fill('175');
   await page.getByText('All 5s, but the weight changed between sets, so it stays at 185 lb.').waitFor();
@@ -138,7 +146,7 @@ try {
   await page.getByRole('heading', { name: 'Day 1: Bench' }).waitFor();
   assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '190');
   await page.getByText(/Last time \(.+\): 185 lb × 5 5 5 5/).waitFor();
-  await page.getByText(/Last time \(.+\): 53×4, 44×4, 44×4/).waitFor();
+  await page.getByText(/Last time \(.+\): L 53×4, 44×4, 44×4 · R 53×4, 44×4, 44×3/).waitFor();
   assert.equal(await page.locator('#bar').isVisible(), true, 'clock bar on day pages');
 
   step = 'history';
@@ -147,6 +155,11 @@ try {
   await page.getByRole('heading', { name: 'What you did' }).waitFor();
   await page.getByText('Neck done').waitFor();
   await page.getByText('+25 lb × 5 5 4 0').waitFor();
+  await page.getByText('L 53×4, 44×4, 44×4 · R 53×4, 44×4, 44×3').waitFor();
+  await page.getByRole('button', { name: 'Edit sets' }).click();
+  assert.equal(await page.getByLabel('Set 3 right reps').inputValue(), '3');
+  assert.equal(await page.getByLabel('Set 3 left weight').inputValue(), '44');
+  await page.getByRole('button', { name: 'Done editing' }).click();
 
   step = 'plan guide and editor';
   await page.goto(base + '#/plan');

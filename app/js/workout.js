@@ -15,6 +15,10 @@ export function incFor(exId, unit) {
   return (getExercise(exId).inc ?? [5, 2.5])[unit === 'kg' ? 1 : 0];
 }
 export const hasWeightBox = (exId) => getExercise(exId).kind !== 'none';
+
+/** One arm or leg at a time: each set is logged as a left row and a right row (['L', 'R']), otherwise [null]. */
+export const sidesOf = (exId) => (getExercise(exId).lr ? ['L', 'R'] : [null]);
+export const SIDE_NAME = { L: 'left', R: 'right' };
 export const needsWeight = (exId) => ['bb', 'db', 'kb'].includes(getExercise(exId).kind);
 
 /** Working weight as a string in `unit` ('' if not set). */
@@ -75,8 +79,8 @@ export function startSession(dayId, { run = true } = {}) {
       startedAt: now,
       day: clone(day), // snapshot, so plan edits don't disturb a workout in progress
       clock: { acc: 0, start: now, run },
-      log: {}, // "block|set|exerciseId" → { r, w }
-      wt: {}, // "block|set|exerciseId" → weight typed for that set (later sets follow it)
+      log: {}, // "block|set|exerciseId" (+ "|L" / "|R" for one-sided lifts) → { r, w }
+      wt: {}, // "block|set|exerciseId" → weight typed for that set, both sides (later sets follow it)
       done: {}, // block index → true for warm-up / neck / cardio
     };
   });
@@ -117,10 +121,11 @@ export function stopClockAt(ms) {
   });
 }
 
-const key = (b, i, exId) => `${b}|${i}|${exId}`;
+const key = (b, i, exId, side = null) => `${b}|${i}|${exId}${side ? `|${side}` : ''}`;
 
-export function loggedReps(b, i, exId, a = A()) {
-  return a?.log[key(b, i, exId)]?.r ?? null;
+/** Reps logged for one set (and side, for one-sided lifts), or null. */
+export function loggedReps(b, i, exId, side = null, a = A()) {
+  return a?.log[key(b, i, exId, side)]?.r ?? null;
 }
 
 /** Weight planned for one set: the last one you typed for this set or an earlier one, else the working weight. */
@@ -134,26 +139,32 @@ function plannedWeight(b, i, exId, a) {
 
 /** Weight for one set as a string in the session's unit ('' if none): what was logged, else what's planned. */
 export function setWeight(b, i, exId, a = A()) {
-  const logged = a.log[key(b, i, exId)];
+  const logged = sidesOf(exId).map((side) => a.log[key(b, i, exId, side)]).find(Boolean);
   if (logged) return logged.w ? String(logged.w) : '';
   return plannedWeight(b, i, exId, a);
 }
 
-/** Change the weight for one set. Later sets that you haven't logged or changed follow it; '' goes back to the default. */
+/**
+ * Change the weight for one set (both sides of a one-sided lift). Later sets that you haven't
+ * logged or changed follow it; '' goes back to the default.
+ */
 export function setSetWeight(b, i, exId, value) {
   const a = A();
   const k = key(b, i, exId);
   a.wt ??= {};
   if (value === '') delete a.wt[k];
   else a.wt[k] = value;
-  if (a.log[k]) a.log[k].w = Number(plannedWeight(b, i, exId, a)) || 0;
+  for (const side of sidesOf(exId)) {
+    const logged = a.log[key(b, i, exId, side)];
+    if (logged) logged.w = Number(plannedWeight(b, i, exId, a)) || 0;
+  }
   save();
 }
 
-/** Log (or un-log, if tapped again) the reps for one set. Returns an error message or null. */
-export function logReps(b, i, exId, r) {
+/** Log (or un-log, if tapped again) the reps for one set, or one side of it. Returns an error message or null. */
+export function logReps(b, i, exId, r, side = null) {
   const a = A();
-  const k = key(b, i, exId);
+  const k = key(b, i, exId, side);
   if (a.log[k]?.r === r) {
     delete a.log[k];
     save();
@@ -179,7 +190,10 @@ export function swapInSession(b, itemIdx, exId) {
     const old = a.day.blocks[b].items[itemIdx];
     a.day.blocks[b].items[itemIdx] = exId;
     for (const map of [a.log, a.wt ?? {}]) {
-      for (const k of Object.keys(map)) if (k.startsWith(`${b}|`) && k.endsWith(`|${old}`)) delete map[k];
+      for (const k of Object.keys(map)) {
+        const [kb, , kex] = k.split('|');
+        if (kb === String(b) && kex === old) delete map[k];
+      }
     }
   });
 }
@@ -188,16 +202,30 @@ export function loggedSetCount(a = A()) {
   return a ? Object.keys(a.log).length : 0;
 }
 
-/** Per lift (block, item): reps logged per set and the progression verdict. */
+/**
+ * Per lift (block, item): what was logged and the progression verdict.
+ * cells: one per set, or for a one-sided lift one per side of each set (set 1 L, set 1 R, set 2 L…),
+ * each { side, r, w } with null r / w where nothing is logged. reps and weights follow the same order.
+ */
 export function liftResults(a = A()) {
   const labels = slotLabels(a.day);
   const out = [];
   a.day.blocks.forEach((blk, b) => {
     if (blk.kind !== 'lift') return;
     blk.items.forEach((exId, k) => {
-      const reps = Array.from({ length: blk.sets }, (_, i) => loggedReps(b, i, exId, a));
-      const weights = Array.from({ length: blk.sets }, (_, i) => a.log[key(b, i, exId)]?.w ?? null);
-      out.push({ b, exId, slot: labels[b].items[k], sets: blk.sets, reps, weights, target: blk.reps, verdict: progressVerdict(reps, blk.sets, blk.reps) });
+      const sides = sidesOf(exId);
+      const cells = [];
+      for (let i = 0; i < blk.sets; i++) {
+        for (const side of sides) {
+          const logged = a.log[key(b, i, exId, side)];
+          cells.push({ side, r: logged?.r ?? null, w: logged?.w ?? null });
+        }
+      }
+      const reps = cells.map((c) => c.r);
+      out.push({
+        b, exId, slot: labels[b].items[k], sets: blk.sets, sided: !!sides[0], cells, reps,
+        weights: cells.map((c) => c.w), target: blk.reps, verdict: progressVerdict(reps, reps.length, blk.reps),
+      });
     });
   });
   return out;
@@ -224,7 +252,7 @@ export function finishSession() {
       exerciseId: x.exId,
       slot: x.slot,
       target: { sets: x.sets, reps: x.target },
-      sets: x.reps.map((r, i) => (r != null ? { w: x.weights[i], r, done: true } : null)).filter(Boolean),
+      sets: x.cells.filter((c) => c.r != null).map((c) => ({ w: c.w, r: c.r, done: true, ...(c.side ? { side: c.side } : {}) })),
     }))
     .filter((e) => e.sets.length);
 

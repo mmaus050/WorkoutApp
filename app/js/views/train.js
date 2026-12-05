@@ -1,7 +1,7 @@
 // The Train page: day tabs, the day's plate-coloured band with its hour bar, and the
 // timed session laid out as a timeline. The same page is the live workout once started.
 
-import { h, clear, icon, openSheet, confirmDialog, toast, fmtShortDate, fmtSet, fmtWeight } from '../dom.js';
+import { h, clear, icon, openSheet, confirmDialog, toast, fmtShortDate, fmtSetList, fmtReps, fmtWeight } from '../dom.js';
 import { getState, getExercise, update } from '../store.js';
 import { CARDIO, WEEKDAYS } from '../data.js';
 import { schedule, slotLabels, fmtClock, doseText } from '../schedule.js';
@@ -156,8 +156,8 @@ function lastTimeText(exId, unit) {
   const sameW = last.sets.every((s) => s.w === last.sets[0].w);
   const u = last.unit;
   const txt = sameW && last.sets[0].w
-    ? `${last.sets[0].w} ${u} × ${last.sets.map((s) => s.r).join(' ')}`
-    : last.sets.map((s) => fmtSet(s, type, u)).join(', ');
+    ? `${last.sets[0].w} ${u} × ${fmtReps(last.sets)}`
+    : fmtSetList(last.sets, type, u);
   return `Last time (${fmtShortDate(last.date)}): ${txt}`;
 }
 
@@ -265,9 +265,15 @@ function liftStep(ctx, blk, b) {
   });
 
   const title = superset ? `Superset: ${blk.items.map(W.nameOf).join(' + ')}` : `${labels.letter}: ${W.nameOf(blk.items[0])}`;
-  const how = superset
+  const sidedItems = blk.items.filter((exId) => W.sidesOf(exId)[0]);
+  let how = superset
     ? `A new round every ${fmtClock(blk.every || 240)}. Do ${labels.items[0]}, walk over, do ${labels.items[1]} right away, then rest until the next round. Each lift gets about ${restText} of rest.`
     : `One set every ${fmtClock(blk.every || 240)}, about ${restText} of rest between sets. Tap the reps you get.`;
+  if (sidedItems.length) {
+    how += superset
+      ? ` ${sidedItems.map((exId) => labels.items[blk.items.indexOf(exId)]).join(' and ')} ${sidedItems.length > 1 ? 'are' : 'is'} one side at a time: left, then right, with a row for each.`
+      : ' Each set is left, then right, with a row for each side.';
+  }
   return [
     h('h3', { text: title }),
     h('p', { class: 'how', text: how }),
@@ -313,26 +319,33 @@ function setWeightBox(ctx, b, i, exId, label, setName) {
   return h('label', { class: 'swl' }, input, h('span', { text: ctx.unit }));
 }
 
+/** One lift in a set: its name and weight, then a rep strip, or a left and a right strip for one-sided lifts. */
 function liftLine(ctx, b, i, exId, label, setName, choices, target) {
   const weight = setWeightBox(ctx, b, i, exId, label, setName);
-  const group = repGroup(ctx, b, i, exId, label, choices, target, weight?.querySelector('input'));
+  const input = weight?.querySelector('input');
+  const sides = W.sidesOf(exId);
   return h('div', { class: 'lift' },
     h('div', { class: 'lh' }, h('b', { text: label }), h('span', { class: 'nm', text: W.nameOf(exId) }), weight),
-    group,
+    sides[0]
+      ? sides.map((side) => h('div', { class: 'side' },
+          h('span', { class: 'sd', 'aria-hidden': 'true', title: W.SIDE_NAME[side], text: side }),
+          repGroup(ctx, b, i, exId, label, choices, target, input, side)))
+      : repGroup(ctx, b, i, exId, label, choices, target, input),
   );
 }
 
-function repGroup(ctx, b, i, exId, label, choices, target, weightInput) {
+function repGroup(ctx, b, i, exId, label, choices, target, weightInput, side = null) {
   const lo = target.min ?? 3;
   const hi = target.max ?? 5;
-  const group = h('div', { class: 'rp', role: 'group', 'aria-label': `${label} reps, ${i + 1}` });
-  const got = () => (ctx.live ? W.loggedReps(b, i, exId, ctx.live) : null);
+  const who = side ? `${label} ${W.SIDE_NAME[side]}` : label; // "C left"
+  const group = h('div', { class: 'rp', role: 'group', 'aria-label': `${who} reps, ${i + 1}` });
+  const got = () => (ctx.live ? W.loggedReps(b, i, exId, side, ctx.live) : null);
   const buttons = choices.map((v) =>
     h('button', {
       type: 'button', class: v < lo || v > hi ? 'x' : null, 'data-v': v,
-      'aria-label': `${label} ${v} reps`, onclick: () => tap(v),
+      'aria-label': `${who} ${v} reps`, onclick: () => tap(v),
     }, String(v)));
-  const other = h('button', { type: 'button', class: 'other', 'aria-label': `${label} other rep count`, onclick: () => askReps(label, (v) => tap(v)) });
+  const other = h('button', { type: 'button', class: 'other', 'aria-label': `${who} other rep count`, onclick: () => askReps(who, (v) => tap(v)) });
   group.append(...buttons, other);
 
   const mark = () => {
@@ -354,12 +367,12 @@ function repGroup(ctx, b, i, exId, label, choices, target, weightInput) {
   const tap = async (v) => {
     if (!ctx.live) {
       if (!(await ensureSession(ctx.dayId))) return;
-      const err = W.logReps(b, i, exId, v);
+      const err = W.logReps(b, i, exId, v, side);
       if (err) toast(err);
       update(() => {});
       return;
     }
-    const err = W.logReps(b, i, exId, v);
+    const err = W.logReps(b, i, exId, v, side);
     if (err) {
       toast(err);
       weightInput?.focus();
@@ -449,7 +462,7 @@ function doneStep(ctx) {
       const earned = W.earnedIncrease(x, ctx.unit);
       let vd;
       let up = false;
-      if (x.verdict.status === 'incomplete') vd = `${x.verdict.logged} of ${x.sets} sets logged`;
+      if (x.verdict.status === 'incomplete') vd = x.sided ? `${x.verdict.logged} of ${x.verdict.sets} logged (${x.sets} sets × left and right)` : `${x.verdict.logged} of ${x.sets} sets logged`;
       else if (x.verdict.status !== 'up') vd = `Same weight next time${w !== '' ? ` (${w} ${ctx.unit})` : ''}, and beat these reps.`;
       else if (!W.hasWeightBox(x.exId) || !inc) {
         up = true;
@@ -460,7 +473,7 @@ function doneStep(ctx) {
       } else vd = `${hit}, but the weight changed between sets, so it stays at ${w !== '' ? `${w} ${ctx.unit}` : 'the same weight'}.`;
       box.append(h('div', { class: 'pr' },
         h('b', { text: `${x.slot}: ${W.nameOf(x.exId)}` }),
-        h('span', { class: 'rr', text: x.reps.map((r) => r ?? '–').join(' ') }),
+        h('span', { class: 'rr', text: fmtReps(x.cells) }),
         h('span', { class: 'vd' + (up ? ' up' : ''), text: vd }),
       ));
     }

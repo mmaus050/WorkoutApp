@@ -268,6 +268,9 @@ table { border-collapse: collapse; }
 .rp button.x { color: var(--mute); font-weight: 600; }
 .rp button[aria-pressed='true'] { background: var(--day); border-color: var(--day); color: var(--on); }
 .rp .other { color: var(--mute); }
+.side { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.side .sd { flex: none; min-width: 0.9em; font: 700 16px var(--cond); color: var(--mute); }
+.side .rp { flex: 1; }
 
 .warm { display: grid; gap: 16px; }
 @media (min-width: 980px) { .warm { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; } }
@@ -390,8 +393,8 @@ a.wd b { color: var(--on); }
 .entry { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
 .slot { flex: none; min-width: 2em; font: 700 18px/1.4 var(--cond); color: var(--dink); }
 .hist-sets { font-size: 15px; color: var(--mute); }
-.edit-sets { display: grid; grid-template-columns: 30px 1fr 1fr 40px; gap: 6px; align-items: center; }
-.set-n { font: 700 18px var(--cond); text-align: center; color: var(--mute); }
+.edit-sets { display: grid; grid-template-columns: minmax(30px, auto) 1fr 1fr 40px; gap: 6px; align-items: center; }
+.set-n { font: 700 18px var(--cond); text-align: center; color: var(--mute); white-space: nowrap; }
 .set-input {
   width: 100%; height: 44px; text-align: center; border-radius: 8px; border: 2px solid var(--rule);
   background: var(--bg); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 4px;
