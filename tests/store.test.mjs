@@ -35,7 +35,10 @@ const V1 = {
     ],
   },
   weights: { bench_press: { w: '205', unit: 'lb' }, pull_up: { w: '35', unit: 'lb' }, back_squat: { w: '275', unit: 'lb' } },
-  customExercises: [{ id: 'c_abc123', name: 'Landmine Press', muscle: 'Shoulders', equipment: 'Barbell', type: 'weight', kind: 'bb', inc: [5, 2.5], cues: [] }],
+  customExercises: [
+    { id: 'c_abc123', name: 'Landmine Press', muscle: 'Shoulders', equipment: 'Barbell', type: 'weight', kind: 'bb', inc: [5, 2.5], cues: [] },
+    { id: 'c_lr1', name: 'Single-Arm Cable Row', muscle: 'Back', equipment: 'Cable', type: 'weight', kind: 'bb', inc: [5, 2.5], cues: [], lr: true, per: 'per side' },
+  ],
   sessions: [
     {
       id: 's1', dayId: 'day1', dayName: 'Heavy Bench', plate: 'red', unit: 'lb', startedAt: t0, finishedAt: t0 + 3600000, durationMs: 3600000,
@@ -46,11 +49,19 @@ const V1 = {
       id: 's2', dayId: 'd_gone', dayName: 'A deleted day', plate: 'blue', unit: 'kg', startedAt: t0 + 2 * DAY, finishedAt: t0 + 2 * DAY + 1, durationMs: 1,
       entries: [{ exerciseId: 'c_abc123', slot: 'B', sets: [{ w: 30, r: 8, done: true }] }], extras: {},
     },
+    {
+      // Logged one leg at a time (left/right tracking): each side is its own set.
+      id: 's3', dayId: 'day1', dayName: 'Heavy Bench', plate: 'red', unit: 'lb', startedAt: t0 + 3 * DAY, finishedAt: t0 + 3 * DAY + 60000, durationMs: 60000,
+      entries: [{ exerciseId: 'bulgarian_split_squat', slot: 'C', target: { sets: 2, reps: '3-5' }, sets: [
+        { w: 50, r: 5, done: true, side: 'L' }, { w: 50, r: 4, done: true, side: 'R' }, { w: 50, r: 5, done: true, side: 'L' }, { w: 50, r: 5, done: true, side: 'R' },
+      ] }],
+      extras: {},
+    },
   ],
   active: {
     id: 'live1', dayId: 'day1', dayName: 'Heavy Bench', plate: 'red', unit: 'lb', startedAt: t0 + 7 * DAY,
-    day: { id: 'day1', name: 'Heavy Bench', blocks: [{ kind: 'lift', items: ['bench_press'], sets: 4, reps: '3-5', every: 240 }] },
-    clock: { acc: 1000, start: t0 + 7 * DAY, run: false }, log: { '0|0|bench_press': { r: 5, w: 205 } }, wt: {}, done: {},
+    day: { id: 'day1', name: 'Heavy Bench', blocks: [{ kind: 'lift', items: ['bench_press'], sets: 4, reps: '3-5', every: 240 }, { kind: 'lift', items: ['c_lr1'], sets: 3, reps: '8-12', every: 150 }] },
+    clock: { acc: 1000, start: t0 + 7 * DAY, run: false }, log: { '0|0|bench_press': { r: 5, w: 205 }, '1|0|c_lr1|L': { r: 10, w: 40 }, '1|0|c_lr1|R': { r: 9, w: 40 } }, wt: {}, done: {},
   },
 };
 const RAW = JSON.stringify(V1);
@@ -115,6 +126,16 @@ test('old backups restore the same way, and weird shapes never throw away workou
   assert.throws(() => store.normalize('not json'), /Not a workout backup/);
 });
 
+test('left and right sets survive the upgrade, saved and in progress', () => {
+  const s3 = loaded.sessions.find((s) => s.id === 's3');
+  assert.deepEqual(s3.entries[0].sets.map((x) => x.side), ['L', 'R', 'L', 'R']);
+  assert.equal(store.getExercise('c_lr1').lr, true);
+  assert.equal(W.loggedReps(1, 0, 'c_lr1', 'L'), 10);
+  assert.equal(W.loggedReps(1, 0, 'c_lr1', 'R'), 9);
+  const row = W.liftResults().find((x) => x.exId === 'c_lr1');
+  assert.deepEqual(row.cells.slice(0, 2).map((c) => [c.side, c.r]), [['L', 10], ['R', 9]]);
+});
+
 test('each plan keeps its own working weights', () => {
   store.update((s) => { s.active = null; });
   assert.equal(W.workingWeight('bench_press', 'lb'), '205');
@@ -141,7 +162,7 @@ test('workouts are saved to the plan they were started on', () => {
   const s = store.getState().sessions.find((x) => x.id === id);
   assert.equal(s.planId, hyp.id);
   assert.deepEqual(s.extras, { cardio: 'z2', cardioMin: 10 });
-  assert.equal(store.getState().sessions.length, 3, 'older workouts still there');
+  assert.equal(store.getState().sessions.length, V1.sessions.length + 1, 'older workouts still there');
 });
 
 test('copying and deleting plans keeps workouts and never deletes the last plan', () => {

@@ -99,6 +99,7 @@ export function pickExercise({ title = 'Add exercise', onPick, multi = false, on
         h('div', { style: { fontWeight: 650 }, text: e.name }),
         h('div', { class: 'small muted', text: `${e.muscle} · ${e.equipment}${e.per ? ` · ${e.per}` : ''}` }),
       ),
+      e.lr ? h('span', { class: 'pill', title: 'Logged left and right', text: 'L/R' }) : null,
       e.type !== 'weight' ? h('span', { class: 'pill', text: TYPE_LABEL[e.type] }) : null,
       e.custom ? h('span', { class: 'pill pill-accent', text: 'Custom' }) : null,
       icon(on ? 'check' : 'plus'),
@@ -132,6 +133,7 @@ function customForm(label, onCreate) {
   const name = h('input', { class: 'input', placeholder: 'e.g. Landmine Press', maxlength: 60 });
   const muscle = h('select', { class: 'input' }, MUSCLES.map((m) => h('option', { value: m, text: m })));
   const equipment = h('input', { class: 'input', placeholder: 'e.g. Barbell', maxlength: 30 });
+  const lr = h('input', { type: 'checkbox' });
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'How is it measured?' });
   const drawSeg = () => {
     clear(seg);
@@ -148,6 +150,10 @@ function customForm(label, onCreate) {
       h('label', { class: 'field' }, h('span', { text: 'Equipment' }), equipment),
     ),
     h('div', { class: 'field' }, h('span', { text: 'Measured as' }), seg),
+    h('label', { class: 'toggle' },
+      h('div', {}, h('div', { style: { fontWeight: 600 }, text: 'One side at a time' }), h('div', { class: 'small muted', text: 'Single arm or single leg: log the left and right side of each set.' })),
+      lr,
+    ),
     h('button', {
       class: 'btn btn-primary',
       onclick: () => {
@@ -156,9 +162,10 @@ function customForm(label, onCreate) {
           name.focus();
           return;
         }
-        onCreate(addCustomExercise({ name: name.value, muscle: muscle.value, equipment: equipment.value.trim(), type }));
+        onCreate(addCustomExercise({ name: name.value, muscle: muscle.value, equipment: equipment.value.trim(), type, lr: lr.checked }));
         name.value = '';
         equipment.value = '';
+        lr.checked = false;
       },
     }, icon('plus'), label),
   );

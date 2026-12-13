@@ -1,6 +1,6 @@
 // Progress: overall consistency plus per-exercise strength charts and records.
 
-import { h, clear, icon, fmtNum, fmtCompact, fmtShortDate, fmtDate, fmtSet, fmtWeight } from '../dom.js';
+import { h, clear, icon, fmtNum, fmtCompact, fmtShortDate, fmtDate, fmtSet, fmtSetList, fmtWeight } from '../dom.js';
 import { getState, getExercise } from '../store.js';
 import { exerciseHistory, personalRecords, weeklyTotals, weekStreak, e1rm } from '../stats.js';
 import { lineChart, columnChart } from '../chart.js';
@@ -184,7 +184,7 @@ export function render(paramId) {
         )),
         h('tbody', {}, recent.map((r) => h('tr', {},
           h('td', { text: fmtShortDate(r.date) }),
-          h('td', { class: 'small', text: r.sets.map((x) => fmtSet(x, ex.type, unit)).join(', ') }),
+          h('td', { class: 'small', text: fmtSetList(r.sets, ex.type, unit) }),
           h('td', { class: 'num', text: metric.fmt(metric.get(r)) }),
         ))),
       ),
