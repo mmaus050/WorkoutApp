@@ -1,6 +1,6 @@
 // Offline support: cache the app shell, serve it cache-first.
 // Bump VERSION whenever any file below changes so phones pick up the update.
-const VERSION = 'lift-log-v4';
+const VERSION = 'lift-log-v5';
 const FILES = [
   './',
   './index.html',
@@ -14,10 +14,12 @@ const FILES = [
   './js/schedule.js',
   './js/stats.js',
   './js/store.js',
+  './js/templates.js',
   './js/workout.js',
   './js/views/history.js',
   './js/views/picker.js',
   './js/views/plan.js',
+  './js/views/plans.js',
   './js/views/progress.js',
   './js/views/settings.js',
   './js/views/summary.js',
@@ -35,7 +37,12 @@ const FILES = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache, so every file comes from the same release.
+  event.waitUntil(
+    caches.open(VERSION)
+      .then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {

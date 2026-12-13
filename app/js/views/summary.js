@@ -3,7 +3,14 @@
 import { h, icon, fmtSet, fmtWeight, fmtCompact, fmtDuration, fmtDate, fmtNum } from '../dom.js';
 import { getState, getExercise } from '../store.js';
 import { sessionSummary, sessionPRs } from '../stats.js';
-import { CARDIO } from '../data.js';
+import { CARDIO, MACHINES } from '../data.js';
+
+/** "Zone 2 cardio (45 min, Rower)" for a saved workout's extras. */
+export function cardioText(extras) {
+  const name = CARDIO[extras.cardio]?.name ?? 'Cardio';
+  const bits = [extras.cardioMin ? `${extras.cardioMin} min` : null, MACHINES[extras.machine]?.name].filter(Boolean);
+  return `${name} cardio${bits.length ? ` (${bits.join(', ')})` : ''}`;
+}
 
 export function prText(pr, unit) {
   const type = getExercise(pr.exerciseId).type;
@@ -91,10 +98,12 @@ export function render(id) {
         )
       : null,
     prs.length ? prList(prs, s.unit) : null,
-    h('section', { class: 'card stack' },
-      h('h3', { text: 'What you did' }),
-      h('div', { class: 'list' }, s.entries.map((e) => entryLine(e, s.unit))),
-    ),
+    s.entries.length
+      ? h('section', { class: 'card stack' },
+          h('h3', { text: 'What you did' }),
+          h('div', { class: 'list' }, s.entries.map((e) => entryLine(e, s.unit))),
+        )
+      : null,
     h('a', { class: 'btn btn-primary btn-lg', href: '#/' }, 'Done'),
     h('a', { class: 'btn btn-ghost', href: '#/progress' }, icon('chart'), 'See your progress'),
   );

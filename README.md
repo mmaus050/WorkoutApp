@@ -1,6 +1,6 @@
 # Lift Log: Strength & Power Plan
 
-A phone app that runs a timed, 4-day strength and power plan. Each day is a full-body hour laid out as a timeline, like a session sheet on a gym clipboard: a plate-coloured time bar, clock times down the side, and a moving lifter figure for every exercise. Press **Start** and a clock at the bottom beeps when each set is due. Tap the reps you get, and the app tracks your weights, moves them up when you've earned it, and graphs your progress.
+A phone app that runs timed workout plans. It starts with a 4-day strength and power plan, and you can add more plans (hypertrophy, endurance, or your own) and switch between them. Each day is a full-body hour laid out as a timeline, like a session sheet on a gym clipboard: a plate-coloured time bar, clock times down the side, and a moving lifter figure for every exercise. Press **Start** and a clock at the bottom beeps when each set is due. Tap the reps you get, and the app tracks your weights, moves them up when you've earned it, and graphs your progress.
 
 It's an installable web app (PWA). You add it to your home screen from the browser, and it then opens full-screen like a normal app and **works offline in the gym**. No App Store needed. It works on iPhone and Android.
 
@@ -17,6 +17,17 @@ Four full-body days, each exactly 60 minutes: 5 minutes of warm-up, 35 of liftin
 
 Lifts are 3–5 reps. The timeline is 0:00 warm-up and ramp sets (with a primer: med-ball pass, box jump or plyo push-up), 5:00 superset, 19:30 B, 29:00 C, 38:00 neck, 40:00 cardio, 60:00 done. The goal it's built around is a 225×5 bench, with chest and arm size, a strong posterior chain and neck, and athletic power.
 
+## More plans
+
+Open **Plan → New plan** (or **Switch plan** at the top of the Train tab) to add another plan. Each plan keeps its own days and its own working weights, and your history and graphs stay in one place.
+
+- **Hypertrophy Plan.** Upper A, Lower A, Upper B, Lower B (Mon, Tue, Thu, Fri). 3 sets of 8–12, a new set every 2:30, and 10 minutes of Zone 2 to finish.
+- **Endurance Plan.** Two circuit days of 12–15 reps on short rests, a threshold-interval day with core work, and a long Zone 2 day on Saturday.
+- **Strength & Power Plan.** A fresh copy of the plan above.
+- **Start from scratch** with a strength, hypertrophy or endurance focus, or **copy** the plan you're on and change it.
+
+The focus sets the starting sets, reps and rest for every lift you add to that plan, and the Plan tab's guide changes to match it.
+
 ## Features
 
 - **Day pages** with the hour bar, the warm-up ramp (worked out from your working weight), compact exercise cards with animated figures, and for every set a row of rep buttons (0 / 1 / 2 / … , where 0 is a missed set) and a weight box. Change the weight on any set and the sets after it follow.
@@ -25,9 +36,15 @@ Lifts are 3–5 reps. The timeline is 0:00 warm-up and ramp sets (with a primer:
 - **Summary** with time, sets, reps, volume, the weights moving up next time, and **new personal records**.
 - **History.** Every workout is saved. You can view it, fix past sets, or delete it.
 - **Progress graphs** per exercise: estimated 1-rep max, top set, volume, or added weight for pull-ups and dips. Also personal records, a session log, and workouts or volume per week.
-- **Plan tab** with the guide (weekly layout, progression, deloads, busy-gym tips, neck notes) and an editor for each day: swap exercises, make or break supersets, change sets, reps and timing, add or remove blocks, and pick the weekday and colour. A live total shows whether the day still fits the hour.
-- **Exercise library** with 59 exercises: the 20 in the plan plus 39 more to swap in. You can also add your own.
+- **Plan tab** with your plans, the guide for the plan's focus, and an editor for each day: swap exercises, make or break supersets, change sets, reps and timing, add or remove blocks, and pick the weekday and colour. A live total shows whether the day still fits the session length you set (30 minutes to 2 hours).
+- **Quick day building.** Add a day from a template (push, pull, legs, upper, lower, full body, cardio only, or empty), copy one of your days, or duplicate the day you're editing. In the exercise picker you can filter by muscle and equipment, tick several exercises, and add them all at once, or two of them as a superset.
+- **Cardio options.** Zone 2, easy recovery, tempo, threshold intervals, hill repeats, pyramid, 30/30 intervals, Tabata, sprints, VO₂ intervals, or your own intervals (warm-up, rounds, work, rest, effort, cool-down). Set the minutes for the steady ones and pick a machine: bike, rower, treadmill, incline walk, run, air bike, elliptical, stair climber, ski erg, swim or jump rope. Cardio-only days save to your history too.
+- **Exercise library** with 186 exercises across every muscle group and barbells, dumbbells, kettlebells, cables, machines, bands and bodyweight. You can also add your own.
 - **Your data stays on your phone.** You can save a backup file, restore from one, or export a spreadsheet (CSV). There are pound/kilogram units and light/dark themes.
+
+### Updating keeps your data
+
+Updating from the one-plan version changes nothing you've logged. Your plan becomes the first plan in the list, with the same days, the same working weights, every past workout, your own exercises, your settings, and any workout you were in the middle of. Before the app changes anything it keeps a copy of your data exactly as it was, and you can save that copy as a file from **Settings**. The unit tests in `tests/store.test.mjs` check this upgrade.
 
 ## Put it on your phone
 
@@ -64,7 +81,7 @@ npm start          # serve app/ at http://localhost:8080
 ```
 
 ```bash
-npm test           # unit tests for the schedule and the stats / progress math
+npm test           # unit tests for the schedule, the stats / progress math, and saved data
 ```
 
 ```bash
@@ -78,12 +95,13 @@ app/
   index.html, manifest.webmanifest, sw.js, icons/, fonts/ (Barlow, OFL)
   css/app.css
   js/app.js        routing, tab bar, session clock bar, beeps, wake lock
-  js/data.js       exercise library, cardio types, default plan
+  js/data.js       exercise library, cardio types and machines, default plan
+  js/templates.js  plan focuses, plan templates, day templates
   js/schedule.js   turns a day into its timed session (pure functions)
   js/figures.js    animated lifter figures
-  js/store.js      saved state (localStorage), backup/restore
+  js/store.js      saved state (localStorage), upgrades, plans, backup/restore
   js/stats.js      1RM, PRs, progression, weekly totals (pure functions)
   js/workout.js    the workout in progress, working weights
   js/chart.js      SVG line + column charts
-  js/views/        train (day pages), summary, history, progress, plan, settings, picker
+  js/views/        train (day pages), summary, history, progress, plan, plans (switch / new plan), settings, picker
 ```

@@ -1,7 +1,7 @@
 // Entry point: routing, tab bar, theme, the session clock bar, wake lock, service worker.
 
 import { h, clear, icon, openSheet } from './dom.js';
-import { getState, subscribe, requestPersistence, update } from './store.js';
+import { getState, subscribe, requestPersistence, update, activePlan } from './store.js';
 import { schedule, currentEvent, fmtClock } from './schedule.js';
 import * as W from './workout.js';
 import * as train from './views/train.js';
@@ -157,7 +157,7 @@ function barContext() {
   const a = getState().active;
   if (a) return { a, day: a.day, sched: W.sessionSchedule(a) };
   const dayId = current?.out.dayId;
-  const day = dayId && getState().plan.days.find((d) => d.id === dayId);
+  const day = dayId && activePlan().days.find((d) => d.id === dayId);
   return day ? { a: null, day, sched: schedule(day, W.nameOf) } : null;
 }
 

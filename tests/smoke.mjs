@@ -4,6 +4,9 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { serve } from '../scripts/serve.mjs';
+import { DEFAULT_PLAN } from '../app/js/data.js';
+import { planFromTemplate } from '../app/js/templates.js';
+import { mainPlan } from '../app/js/store.js';
 
 // Works with a globally installed Playwright as well as a local `npm i -D playwright`.
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -29,6 +32,9 @@ async function newPage({ seed, scheme = 'light', width } = {}) {
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
   return page;
 }
+
+/** Wait until every sheet has finished closing. */
+const noSheet = (page) => page.waitForFunction(() => !document.querySelector('.backdrop'));
 
 async function shot(page, name, fullPage = false) {
   if (shotsDir) await page.screenshot({ path: `${shotsDir}/${name}.png`, fullPage });
@@ -202,8 +208,177 @@ try {
   await shot(page, '01c-day3-dark');
   await page.context().close();
 
+  // ---- Upgrading: data saved by the one-plan version comes through intact ------------
+  step = 'upgrade from the one-plan version';
+  const oldPlan = JSON.parse(JSON.stringify(DEFAULT_PLAN));
+  oldPlan.name = 'My Bench Plan';
+  oldPlan.days[0].name = 'Heavy Bench';
+  const v1 = {
+    version: 1,
+    settings: { unit: 'lb', theme: 'light', sound: false },
+    plan: oldPlan,
+    weights: { bench_press: { w: '205', unit: 'lb' } },
+    customExercises: [{ id: 'c_old1', name: 'My Landmine Thing', muscle: 'Shoulders', equipment: 'Barbell', type: 'weight', kind: 'bb', inc: [5, 2.5], cues: [] }],
+    sessions: sessions.slice(0, 5),
+  };
+  page = await newPage({ seed: v1 });
+  await page.goto(base + '#/day/day1');
+  await page.getByRole('heading', { name: 'Day 1: Heavy Bench' }).waitFor();
+  assert.equal(await page.locator('header.top h1').textContent(), 'My Bench Plan');
+  assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '205', 'old working weight');
+  await page.goto(base + '#/history');
+  await page.getByText('5 workouts logged').waitFor();
+  await page.goto(base + '#/settings');
+  await page.getByRole('button', { name: 'Kilograms (kg)' }).click(); // any change saves in the new format
+  await page.getByRole('button', { name: 'Pounds (lb)' }).click();
+  const saved = await page.evaluate((k) => ({ now: JSON.parse(localStorage.getItem(k)), before: localStorage.getItem(`${k}:before-plans`) }), KEY);
+  assert.equal(saved.now.version, 2);
+  assert.equal(saved.now.plans[0].id, 'main');
+  assert.deepEqual(saved.now.plans[0].days, oldPlan.days, 'days unchanged');
+  assert.deepEqual(saved.now.plans[0].weights, v1.weights);
+  assert.deepEqual(saved.now.sessions, v1.sessions);
+  assert.deepEqual(saved.now.customExercises, v1.customExercises);
+  assert.deepEqual(JSON.parse(saved.before), v1, 'a copy of the old data is kept');
+  await page.getByRole('button', { name: 'Your data from before the plans update' }).waitFor();
+  await shot(page, '08-settings', true);
+
+  step = 'create a hypertrophy plan from the Train header';
+  await page.goto(base + '#/day/day1');
+  await page.getByRole('button', { name: 'Plans' }).click();
+  await page.getByRole('dialog', { name: 'Your plans' }).getByRole('button', { name: 'New plan' }).click();
+  const newPlanSheet = page.getByRole('dialog', { name: 'New plan' });
+  await newPlanSheet.getByRole('button', { name: 'Create Hypertrophy Plan' }).waitFor();
+  await shot(page, '09-new-plan');
+  await newPlanSheet.getByRole('button', { name: 'Create Hypertrophy Plan' }).click();
+  await noSheet(page);
+  await page.locator('.plan h2', { hasText: 'Your plans' }).waitFor();
+  assert.equal(await page.locator('header.top h1').textContent(), 'Hypertrophy Plan');
+  assert.equal(await page.locator('.pcard').count(), 2);
+  await noSheet(page);
+  await shot(page, '10-plan-page', true);
+
+  step = 'each plan keeps its own working weights';
+  await page.getByRole('link', { name: 'Train' }).click();
+  await page.locator('.daytab').first().click();
+  await page.getByRole('heading', { name: 'Day 1: Upper A' }).waitFor();
+  assert.equal(await page.locator('.daytab').count(), 5);
+  const benchW = page.getByLabel('Bench Press Working weight (lb)');
+  assert.equal(await benchW.inputValue(), '', 'no 3–5 rep weight carried into the new plan');
+  await benchW.fill('155');
+  await shot(page, '11-hypertrophy-day');
+  await page.getByRole('button', { name: 'Switch plan' }).click();
+  await page.getByRole('dialog', { name: 'Your plans' }).getByRole('button', { name: /^My Bench Plan/ }).click();
+  await noSheet(page);
+  await page.locator('.daytab').first().click();
+  await page.getByRole('heading', { name: 'Day 1: Heavy Bench' }).waitFor();
+  assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '205', 'strength weight untouched');
+  await page.getByRole('button', { name: 'Switch plan' }).click();
+  await page.getByRole('dialog', { name: 'Your plans' }).getByRole('button', { name: /^Hypertrophy Plan/ }).click();
+  await noSheet(page);
+  await page.locator('.daytab').first().click();
+  await page.getByRole('heading', { name: 'Day 1: Upper A' }).waitFor();
+  assert.equal(await page.getByLabel('Bench Press Working weight (lb)').inputValue(), '155');
+
+  step = 'add a day from a template';
+  await page.goto(base + '#/plan');
+  await page.getByRole('button', { name: 'Add a day' }).click();
+  await shot(page, '12-add-day');
+  await page.getByRole('dialog', { name: 'Add a day' }).getByRole('button', { name: /^Push/ }).click();
+  await page.getByRole('heading', { name: 'Day 5: Push' }).waitFor();
+  await page.getByRole('heading', { name: 'A: Bench Press' }).waitFor();
+  await noSheet(page);
+
+  step = 'add several exercises at once';
+  await page.getByRole('button', { name: 'Exercises', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Add exercises' });
+  await picker.getByRole('group', { name: 'Filter by equipment' }).getByRole('button', { name: 'Cable' }).click();
+  await picker.getByRole('button', { name: /^Cable Curl/ }).click();
+  await picker.getByRole('button', { name: /^Rope Pushdown/ }).click();
+  await picker.getByText('Selected: Cable Curl, Rope Pushdown').waitFor();
+  await shot(page, '13-picker');
+  await picker.getByRole('button', { name: 'Add as a superset' }).click();
+  await page.getByRole('heading', { name: 'E: Superset' }).waitFor();
+  await noSheet(page);
+  await page.getByRole('button', { name: 'Exercises', exact: true }).click();
+  await picker.getByRole('searchbox').fill('leg extension');
+  await picker.getByRole('button', { name: /^Leg Extension/ }).click();
+  await picker.getByRole('searchbox').fill('seated calf');
+  await picker.getByRole('button', { name: /^Seated Calf Raise/ }).click();
+  await picker.getByRole('button', { name: 'Add 2 exercises' }).click();
+  await page.getByRole('heading', { name: 'G: Seated Calf Raise' }).waitFor();
+  assert.equal(await page.locator('.blk', { hasText: 'F: Leg Extension' }).getByLabel('Reps').inputValue(), '8-12', 'hypertrophy defaults');
+  await noSheet(page);
+
+  step = 'cardio options';
+  await page.getByRole('button', { name: 'Cardio', exact: true }).click();
+  const cardioBlk = page.locator('.blk', { hasText: 'Cardio:' });
+  await cardioBlk.getByRole('heading', { name: 'Cardio: Zone 2' }).waitFor();
+  await cardioBlk.getByLabel('Type').selectOption('tempo');
+  await cardioBlk.getByRole('heading', { name: 'Cardio: Tempo' }).waitFor();
+  await cardioBlk.getByLabel('Minutes').selectOption('40');
+  await cardioBlk.getByLabel('Machine').selectOption('rower');
+  await cardioBlk.getByText('30 minutes comfortably hard').waitFor();
+  await cardioBlk.getByLabel('Type').selectOption('custom');
+  await cardioBlk.getByLabel('Rounds').selectOption('6');
+  await cardioBlk.getByText('5 minutes easy, then 6 rounds of 30 seconds hard and 1:30 easy, then 5 minutes easy. 22 minutes in all.').waitFor();
+  await cardioBlk.scrollIntoViewIfNeeded();
+  await shot(page, '14-cardio-editor');
+  await cardioBlk.getByLabel('Type').selectOption('tempo');
+  await page.getByRole('link', { name: 'Open this day' }).click();
+  await page.getByRole('heading', { name: 'Cardio: Tempo · Rower' }).waitFor();
+
+  step = 'a cardio-only day saves to history';
+  await page.goto(base + '#/plan');
+  await page.getByRole('button', { name: 'New plan' }).click();
+  await page.getByRole('dialog', { name: 'New plan' }).getByRole('button', { name: 'Create Endurance Plan' }).click();
+  await page.getByRole('heading', { name: 'How hard is each pace?' }).waitFor();
+  assert.equal(await page.locator('.pcard').count(), 3);
+  await page.getByRole('link', { name: /Day 4: Long Zone 2/ }).last().click();
+  await page.getByRole('link', { name: 'Open this day' }).click();
+  await page.getByRole('heading', { name: 'Day 4: Long Zone 2' }).waitFor();
+  await page.locator('#go').click();
+  await page.getByRole('button', { name: 'Mark cardio done' }).click();
+  await page.getByRole('button', { name: 'Workout options' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Finish & save' }).click();
+  await page.getByRole('dialog', { name: 'Finish workout?' }).getByRole('button', { name: 'Finish & save' }).click();
+  await page.getByRole('heading', { name: 'Workout complete' }).waitFor();
+  await page.locator('.tile', { hasText: 'Finishers' }).getByText('Zone 2').waitFor();
+  await page.goto(base + '#/history');
+  await page.getByText('6 workouts logged').waitFor();
+  await page.getByRole('link', { name: /Long Zone 2/ }).click();
+  await page.getByText('Zone 2 cardio (55 min) done').waitFor();
+
+  step = 'delete a plan, keep its workouts';
+  await page.goto(base + '#/plan');
+  await page.getByRole('button', { name: 'Delete this plan' }).click();
+  await page.getByRole('dialog', { name: 'Delete plan?' }).getByRole('button', { name: 'Delete' }).click();
+  await page.locator('.pcard').nth(1).waitFor();
+  assert.equal(await page.locator('.pcard').count(), 2);
+  await page.goto(base + '#/history');
+  await page.getByText('6 workouts logged').waitFor();
+  await page.context().close();
+
   // ---- Small phone: nothing spills sideways --------------------------------------
   step = '320px layout';
+  const ids = { n: 0 };
+  const newId = (prefix) => `${prefix}t${ids.n++}`;
+  const end = planFromTemplate('endurance', newId);
+  page = await newPage({ width: 320, seed: { version: 2, plans: [mainPlan(), planFromTemplate('hypertrophy', newId), end], activePlanId: end.id } });
+  for (const hash of ['#/', '#/plan', `#/plan/${end.days[0].id}`, `#/plan/${end.days[1].id}`]) {
+    await page.goto(base + hash);
+    await page.waitForTimeout(150);
+    const overflow = await page.evaluate(() => {
+      const w = document.documentElement.clientWidth;
+      const wide = [...document.querySelectorAll('#view *')].filter((el) => el.getBoundingClientRect().right > w + 0.5 && !el.closest('.rp'));
+      return Math.max(document.documentElement.scrollWidth - w, wide.length ? Math.max(...wide.map((el) => el.getBoundingClientRect().right)) - w : 0);
+    });
+    assert.ok(overflow <= 0, `${hash} (several plans) overflows by ${overflow}px`);
+  }
+  await shot(page, '15-small-cardio-day', true);
+  await page.goto(base + '#/plan');
+  await page.getByRole('button', { name: 'New plan' }).click();
+  await shot(page, '16-small-new-plan');
+  await page.context().close();
   page = await newPage({ width: 320 });
   for (const hash of ['#/day/day4', '#/plan', '#/plan/day2', '#/settings']) {
     await page.goto(base + hash);

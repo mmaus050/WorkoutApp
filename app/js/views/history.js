@@ -3,8 +3,7 @@
 import { h, icon, confirmDialog, toast, fmtDate, fmtDuration, fmtCompact, fmtNum } from '../dom.js';
 import { getState, getExercise, update, save } from '../store.js';
 import { sessionSummary, sessionPRs } from '../stats.js';
-import { CARDIO } from '../data.js';
-import { tile, prList, entryLine } from './summary.js';
+import { tile, prList, entryLine, cardioText } from './summary.js';
 
 export function render() {
   const sessions = [...getState().sessions].sort((a, b) => b.startedAt - a.startedAt);
@@ -100,7 +99,7 @@ export const detail = {
 };
 
 function extrasLine(s) {
-  const parts = [s.extras?.neck ? 'Neck' : null, s.extras?.cardio ? `${CARDIO[s.extras.cardio]?.name ?? 'Cardio'} cardio` : null].filter(Boolean);
+  const parts = [s.extras?.neck ? 'Neck' : null, s.extras?.cardio ? cardioText(s.extras) : null].filter(Boolean);
   if (!parts.length) return null;
   return h('div', { class: 'entry' },
     h('span', { class: 'slot' }, icon('check', 18)),

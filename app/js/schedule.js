@@ -1,7 +1,7 @@
 // Turns a plan day into its timed session: when each block and set starts, plus the
 // clock events (with beeps) that drive the live workout. Pure — no DOM.
 
-import { CARDIO } from './data.js';
+import { cardioFor, spanText } from './data.js';
 
 export const fmtClock = (s) => {
   s = Math.max(0, Math.round(s));
@@ -57,21 +57,20 @@ export function schedule(day, nameOf = (id) => id) {
       events.push({ t, block: bi, b: 1, l: `Neck: ${nameOf(b.item).toLowerCase()}, ${b.seconds ?? 90} seconds` });
       t += b.seconds ?? 90;
     } else if (b.kind === 'cardio') {
-      const c = CARDIO[b.type] ?? CARDIO.z2;
-      events.push({ t, block: bi, l: 'Get on the bike or rower' });
+      const c = cardioFor(b);
+      events.push({ t, block: bi, l: c.go });
       t += 30;
       const cardioStart = t;
-      const nS = c.blocks.filter((x) => x[1] === 's').length;
-      const nH = c.blocks.filter((x) => x[1] === 'h').length;
-      const total = c.blocks.reduce((n, x) => n + x[0], 0);
-      let si = 0;
-      let hi = 0;
+      const count = (k) => c.blocks.filter((x) => x[1] === k).length;
+      const n = { s: count('s'), h: count('h'), t: count('t') };
+      const i = { s: 0, h: 0, t: 0 };
       for (const [dur, k] of c.blocks) {
         const l = k === 'z' ? `Zone 2: ${Math.round(dur / 60)} minutes steady`
-          : k === 's' ? `Sprint ${++si} of ${nS}: 15 seconds all-out`
-          : k === 'h' ? `Hard ${++hi} of ${nH}: ${Math.round(dur / 60)} minutes`
+          : k === 's' ? `Sprint ${++i.s} of ${n.s}: ${spanText(dur)} all-out`
+          : k === 'h' ? `Hard ${++i.h} of ${n.h}: ${spanText(dur)}`
+          : k === 't' ? (n.t > 1 ? `Tempo ${++i.t} of ${n.t}: ${spanText(dur)}` : `Tempo: ${spanText(dur)}`)
           : t === cardioStart ? `Easy for ${fmtClock(dur)}`
-          : t + dur === cardioStart + total ? `Easy for ${fmtClock(dur)} to finish`
+          : t + dur === cardioStart + c.total ? `Easy for ${fmtClock(dur)} to finish`
           : `Easy for ${fmtClock(dur)}`;
         events.push({ t, block: bi, b: 1, l: `Cardio. ${l}` });
         t += dur;

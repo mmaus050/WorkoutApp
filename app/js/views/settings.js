@@ -1,8 +1,9 @@
 // Settings, backup / restore, and data export.
 
 import { h, icon, confirmDialog, toast, fmtDate } from '../dom.js';
-import { getState, update, replaceState, resetAll, getExercise } from '../store.js';
+import { getState, update, replaceState, resetAll, getExercise, activePlan, keptCopies, newId, MAIN_PLAN_ID } from '../store.js';
 import { DEFAULT_PLAN } from '../data.js';
+import { PLAN_TEMPLATES, templateDays } from '../templates.js';
 
 function seg(options, value, onPick, label) {
   return h('div', { class: 'seg', role: 'group', 'aria-label': label },
@@ -88,7 +89,10 @@ function importJSON() {
 
 export function render() {
   const st = getState().settings;
-  const { sessions } = getState();
+  const { sessions, plans } = getState();
+  const plan = activePlan();
+  const template = PLAN_TEMPLATES[plan.template];
+  const copies = keptCopies();
   const body = h('div', { class: 'stack-lg' },
     h('section', { class: 'card stack' },
       h('h2', { text: 'Workout' }),
@@ -105,25 +109,38 @@ export function render() {
     ),
     h('section', { class: 'card stack' },
       h('h2', { text: 'Your data' }),
-      h('p', { class: 'small muted', text: `${sessions.length} workouts are saved on this phone only. Save a backup now and then (to Files, iCloud Drive, Google Drive, email…) so you never lose your history.` }),
+      h('p', { class: 'small muted', text: `${sessions.length} workout${sessions.length === 1 ? '' : 's'} and ${plans.length} plan${plans.length === 1 ? '' : 's'} are saved on this phone only. Save a backup now and then (to Files, iCloud Drive, Google Drive, email…) so you never lose your history.` }),
       h('button', { class: 'btn', onclick: exportJSON }, 'Save backup file'),
       h('button', { class: 'btn', onclick: importJSON }, 'Restore from backup'),
       h('button', { class: 'btn', onclick: exportCSV, disabled: !sessions.length }, 'Export to spreadsheet (CSV)'),
+      copies.length
+        ? h('div', { class: 'stack', style: { gap: '8px', marginTop: '4px' } },
+            h('p', { class: 'small muted', text: 'Kept for safety: a copy of your data from before an update. You can save it as a backup file and restore it later if you ever need to.' }),
+            copies.map((c) => h('button', { class: 'btn btn-ghost', onclick: () => shareFile(`lift-log-${c.key.split(':')[1]}-${stamp()}.json`, c.raw, 'application/json') }, c.label)),
+          )
+        : null,
     ),
     h('section', { class: 'card stack' },
       h('h2', { text: 'Reset' }),
-      h('button', {
-        class: 'btn',
-        onclick: async () => {
-          if (!(await confirmDialog('Your plan goes back to the 4-day Strength & Power Plan. Your history and working weights are kept.', { title: 'Reset plan?', ok: 'Reset plan', danger: true }))) return;
-          update((s) => { s.plan = JSON.parse(JSON.stringify(DEFAULT_PLAN)); });
-          toast('Plan reset');
-        },
-      }, 'Reset plan to default'),
+      template
+        ? h('button', {
+            class: 'btn',
+            onclick: async () => {
+              if (!(await confirmDialog(`${plan.name} goes back to the ${template.name} as first set up. Your history and working weights are kept.`, { title: 'Reset plan?', ok: 'Reset plan', danger: true }))) return;
+              update(() => {
+                if (plan.id === MAIN_PLAN_ID && plan.template === 'strength') {
+                  plan.name = DEFAULT_PLAN.name;
+                  plan.days = JSON.parse(JSON.stringify(DEFAULT_PLAN.days));
+                } else plan.days = templateDays(plan.template, newId);
+              });
+              toast('Plan reset');
+            },
+          }, `Reset ${plan.name} to its template`)
+        : null,
       h('button', {
         class: 'btn btn-ghost danger',
         onclick: async () => {
-          if (!(await confirmDialog('Deletes every workout, your plan changes and custom exercises from this phone. This can’t be undone.', { title: 'Erase everything?', ok: 'Erase', danger: true }))) return;
+          if (!(await confirmDialog('Deletes every workout, all your plans and custom exercises from this phone. This can’t be undone.', { title: 'Erase everything?', ok: 'Erase', danger: true }))) return;
           resetAll();
           toast('All data erased');
         },

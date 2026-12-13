@@ -2,18 +2,21 @@
 // timed session laid out as a timeline. The same page is the live workout once started.
 
 import { h, clear, icon, openSheet, confirmDialog, toast, fmtShortDate, fmtSet, fmtWeight } from '../dom.js';
-import { getState, getExercise, update } from '../store.js';
-import { CARDIO, WEEKDAYS } from '../data.js';
+import { getState, getExercise, update, activePlan } from '../store.js';
+import { WEEKDAYS, cardioFor } from '../data.js';
+import { FOCUS } from '../templates.js';
 import { schedule, slotLabels, fmtClock, doseText } from '../schedule.js';
 import { figure } from '../figures.js';
 import { lastPerformance, parseReps } from '../stats.js';
 import * as W from '../workout.js';
 import { pickExercise } from './picker.js';
+import { openPlansSheet } from './plans.js';
 
 // ---- Which day to show ---------------------------------------------------------
 
 export function defaultDay() {
-  const { plan, active } = getState();
+  const { active } = getState();
+  const plan = activePlan();
   if (active && plan.days.some((d) => d.id === active.dayId)) return plan.days.find((d) => d.id === active.dayId);
   const wd = new Date().getDay();
   for (let i = 0; i < 7; i++) {
@@ -24,19 +27,20 @@ export function defaultDay() {
 }
 
 function todayLine() {
-  const { plan } = getState();
+  const plan = activePlan();
   const wd = new Date().getDay();
   const n = (d) => plan.days.indexOf(d) + 1;
   const today = plan.days.find((d) => d.weekday === wd);
   if (today) return `Today is ${WEEKDAYS[wd]}: Day ${n(today)}, ${today.name}.`;
   const next = defaultDay();
   if (next && next.weekday != null) return `Today is ${WEEKDAYS[wd]}, a rest day. Next up: Day ${n(next)}, ${next.name}, on ${WEEKDAYS[next.weekday]}.`;
-  return `${plan.days.length} full-body days, each built to fit the hour.`;
+  return `${plan.days.length} training day${plan.days.length === 1 ? '' : 's'}.`;
 }
 
 /** Start (or resume) logging on this day, asking before replacing another day's workout. */
 export async function ensureSession(dayId, { run = false } = {}) {
-  const { active, plan } = getState();
+  const { active } = getState();
+  const plan = activePlan();
   if (active?.dayId === dayId) return true;
   if (active) {
     const day = plan.days.find((d) => d.id === dayId);
@@ -53,11 +57,16 @@ export async function ensureSession(dayId, { run = false } = {}) {
 
 /** Plan title, today line, and the day tabs (shared with the Plan page). */
 export function pageHeader(currentId) {
-  const { plan, active } = getState();
+  const { active, plans } = getState();
+  const plan = activePlan();
   return h('header', { class: 'top band' },
     h('div', {},
       h('h1', { text: plan.name }),
       h('p', { class: 'today', text: todayLine() }),
+      h('div', { class: 'planrow' },
+        h('span', { class: 'pill', text: `${FOCUS[plan.focus]?.name ?? 'Strength'} focus` }),
+        h('button', { type: 'button', class: 'linkish', onclick: openPlansSheet }, icon('swap', 14), plans.length > 1 ? 'Switch plan' : 'Plans'),
+      ),
     ),
     h('nav', { class: 'tabs', 'aria-label': 'Days' },
       plan.days.map((d, i) =>
@@ -73,10 +82,11 @@ export function pageHeader(currentId) {
 }
 
 export function render(dayId) {
-  const { plan, active } = getState();
+  const { active } = getState();
+  const plan = activePlan();
   const base = (dayId && plan.days.find((d) => d.id === dayId)) || defaultDay();
   if (!base) {
-    return { title: plan.name, body: h('div', { class: 'empty card' }, 'Your plan has no days. Add one on the Plan tab.') };
+    return { bare: true, title: plan.name, body: h('div', { class: 'train' }, pageHeader(null), h('div', { class: 'empty card band' }, 'This plan has no days yet. Add one on the Plan tab.')) };
   }
   const live = active?.dayId === base.id ? active : null;
   const day = live ? live.day : base;
@@ -97,11 +107,13 @@ export function render(dayId) {
 
 function dayBand({ day, sched, n }) {
   const total = sched.total;
+  // One superset reads as "Superset"; with several, letters fit the bar better.
+  const supersets = day.blocks.filter((x) => x.kind === 'lift' && x.items.length > 1).length;
   const segs = sched.blocks.map((b, i) => {
     const blk = day.blocks[i];
     const start = b.cardioStart ?? b.start;
     const cls = blk.kind === 'lift' ? 'l' : blk.kind === 'cardio' ? 'cd' : 'w';
-    const label = blk.kind === 'lift' ? (blk.items.length > 1 ? 'Superset' : b.label.letter) : blk.kind === 'cardio' ? 'Cardio' : '';
+    const label = blk.kind === 'lift' ? (blk.items.length > 1 && supersets === 1 ? 'Superset' : b.label.letter) : blk.kind === 'cardio' ? 'Cardio' : '';
     return h('span', { class: `sg ${cls}`, style: { width: `${((b.end - start) / total) * 100}%` }, text: label });
   });
   const tickTimes = [0];
@@ -112,11 +124,13 @@ function dayBand({ day, sched, n }) {
   tickTimes.push(total);
   const ticks = [...new Set(tickTimes)].map((t, i) =>
     h('span', { class: i === 1 ? 'wide' : null, style: { left: `${(t / total) * 100}%` }, text: fmtClock(t) }));
-  const dow = day.weekday != null ? `${WEEKDAYS[day.weekday]}. ` : '';
   const mins = Math.round(total / 60);
+  // Days from before plans had focuses say "Full body, leaning on…"; newer days say what they train.
+  const about = day.about != null ? day.about.trim().replace(/\.$/, '') : `Full body${day.lean ? `, leaning on ${day.lean}` : ''}`;
+  const line = [day.weekday != null ? WEEKDAYS[day.weekday] : null, about || null, mins !== 60 ? `${mins} minutes` : null].filter(Boolean).map((x) => `${x}.`).join(' ');
   return h('section', { class: 'dband band', 'data-plate': day.plate },
     h('h2', { text: `Day ${n}: ${day.name}` }),
-    h('p', { text: `${dow}Full body${day.lean ? `, leaning on ${day.lean}` : ''}.${mins !== 60 ? ` ${mins} minutes.` : ''}` }),
+    line ? h('p', { text: line }) : null,
     h('div', { class: 'hour' },
       h('div', { class: 'hbar' }, segs, h('i', { class: 'ph', id: 'ph', hidden: true })),
       h('div', { class: 'ticks' }, ticks),
@@ -406,22 +420,22 @@ function doneToggle(ctx, b, label) {
 function neckStep(ctx, blk, b) {
   return [
     h('h3', { text: 'Neck' }),
-    h('p', { class: 'how', text: 'The one exception to the 3–5 rep rule: the neck is small and easy to tweak, so it gets holds and slow sets. Never bridge on your head or jerk the weight.' }),
+    h('p', { class: 'how', text: 'The neck is small and easy to tweak, so it gets holds and slow sets instead of heavy ones. Never bridge on your head or jerk the weight.' }),
     exCard(ctx, blk.item, '', `${blk.seconds ?? 90} seconds`),
     doneToggle(ctx, b, 'Neck'),
   ];
 }
 
 function cardioStep(ctx, blk, b) {
-  const c = CARDIO[blk.type] ?? CARDIO.z2;
+  const c = cardioFor(blk);
   const kinds = [...new Set(c.blocks.map((x) => x[1]))];
-  const KN = { e: 'Easy', z: 'Steady', h: 'Hard', s: 'All-out' };
-  const H = { e: '28%', z: '52%', h: '82%', s: '100%' };
+  const KN = { e: 'Easy', z: 'Steady', t: 'Tempo', h: 'Hard', s: 'All-out' };
+  const H = { e: '28%', z: '52%', t: '68%', h: '82%', s: '100%' };
   const start = ctx.sched.blocks[b].cardioStart;
-  const total = c.blocks.reduce((n, x) => n + x[0], 0);
+  const total = c.total;
   const axis = Array.from({ length: 5 }, (_, i) => h('span', { text: fmtClock(start + (total * i) / 4) }));
   return [
-    h('h3', { text: `Cardio: ${c.name}` }),
+    h('h3', { text: `Cardio: ${c.name}${c.machine ? ` · ${c.machine.name}` : ''}` }),
     h('p', { class: 'how', text: c.how }),
     h('div', { class: 'key' }, kinds.map((k) => h('span', {}, h('i', { class: k }), KN[k]))),
     h('div', { class: 'prof', role: 'img', 'aria-label': `Effort over the ${Math.round(total / 60)} minutes` },
@@ -436,10 +450,13 @@ const allSame = (arr) => arr.every((v) => v === arr[0]);
 
 function doneStep(ctx) {
   const box = h('div', { class: 'prog' });
+  const hasLifts = ctx.day.blocks.some((x) => x.kind === 'lift');
   const draw = () => {
     clear(box);
     if (!ctx.live) {
-      box.append(h('p', { class: 'how', text: 'Press Start, then tap the reps you get (0 for a missed set). Your progression notes for next time show up here.' }));
+      box.append(h('p', { class: 'how', text: hasLifts
+        ? 'Press Start, then tap the reps you get (0 for a missed set). Your progression notes for next time show up here.'
+        : 'Press Start and the clock beeps at every change of pace. Mark the cardio done, then finish to save it to your history.' }));
       return;
     }
     for (const x of W.liftResults(ctx.live)) {
@@ -469,7 +486,9 @@ function doneStep(ctx) {
   ctx.redrawProg = draw;
   return [
     h('h3', { text: 'Done' }),
-    ctx.live ? h('p', { class: 'how', text: 'Here’s what to do next session, based on the reps you tapped. Finishing saves the workout and moves up any weights you earned.' }) : null,
+    ctx.live ? h('p', { class: 'how', text: hasLifts
+      ? 'Here’s what to do next session, based on the reps you tapped. Finishing saves the workout and moves up any weights you earned.'
+      : 'Finishing saves this session to your history.' }) : null,
     box,
     ctx.live ? h('div', { class: 'row wrap', style: { marginTop: '14px' } },
       h('button', { type: 'button', class: 'go-btn', onclick: () => finishFlow() }, icon('check'), 'Finish & save'),
@@ -484,8 +503,11 @@ export async function finishFlow() {
   const a = getState().active;
   if (!a) return;
   const n = W.loggedSetCount(a);
-  if (!n) {
-    if (await confirmDialog('You haven’t logged any sets yet. Discard this workout instead?', { title: 'Nothing logged', ok: 'Discard', danger: true })) {
+  if (!n && !W.doneCount(a)) {
+    const msg = a.day.blocks.some((x) => x.kind === 'lift')
+      ? 'You haven’t logged any sets yet. Discard this workout instead?'
+      : 'Nothing is marked done yet. Mark the cardio done to save it, or discard this workout.';
+    if (await confirmDialog(msg, { title: 'Nothing logged', ok: 'Discard', danger: true })) {
       W.discardSession();
     }
     return;

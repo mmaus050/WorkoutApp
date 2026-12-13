@@ -1,7 +1,8 @@
 // The workout in progress (state.active): session clock, working weights, logged reps,
 // and the double-progression bump applied when you finish.
 
-import { getState, update, save, uid, getExercise } from './store.js';
+import { getState, update, save, uid, getExercise, activePlan, planById, sessionPlanId } from './store.js';
+import { cardioFor } from './data.js';
 import { schedule, slotLabels } from './schedule.js';
 import { round, convert, progressVerdict, parseReps, lastPerformance } from './stats.js';
 
@@ -9,7 +10,12 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const A = () => getState().active;
 export const nameOf = (id) => getExercise(id).name;
 
-// ---- Working weights (one per exercise, carried between sessions) -----------
+// ---- Working weights (one per exercise and plan, carried between sessions) -----
+
+/** The plan weights belong to right now: the workout in progress's, else the active plan. */
+function currentPlan() {
+  return planById(A()?.planId) ?? activePlan();
+}
 
 export function incFor(exId, unit) {
   return (getExercise(exId).inc ?? [5, 2.5])[unit === 'kg' ? 1 : 0];
@@ -19,21 +25,25 @@ export const needsWeight = (exId) => ['bb', 'db', 'kb'].includes(getExercise(exI
 
 /** Working weight as a string in `unit` ('' if not set). */
 export function workingWeight(exId, unit) {
-  const rec = getState().weights[exId] ?? weightFromHistory(exId);
+  const plan = currentPlan();
+  const rec = plan.weights[exId] ?? weightFromHistory(exId, plan.id);
   if (!rec || rec.w === '' || rec.w == null) return '';
   if (rec.unit === unit) return String(rec.w);
   return String(round(convert(Number(rec.w), rec.unit, unit), unit === 'kg' ? 0.5 : 1));
 }
 
-/** No working weight saved yet: start from the heaviest set the last time this exercise was logged. */
-function weightFromHistory(exId) {
-  const last = lastPerformance(getState().sessions, exId);
+/**
+ * No working weight saved yet: start from the heaviest set the last time this exercise was
+ * logged on this plan. (Other plans use other rep ranges, so their weights don't carry over.)
+ */
+function weightFromHistory(exId, planId) {
+  const last = lastPerformance(getState().sessions.filter((s) => sessionPlanId(s) === planId), exId);
   const top = last ? Math.max(0, ...last.sets.map((x) => Number(x.w) || 0)) : 0;
   return top > 0 ? { w: String(top), unit: last.unit } : null;
 }
 
 export function setWorkingWeight(exId, value, unit) {
-  getState().weights[exId] = { w: value, unit };
+  currentPlan().weights[exId] = { w: value, unit };
   save();
 }
 
@@ -63,11 +73,13 @@ export function repChoices(reps) {
 
 export function startSession(dayId, { run = true } = {}) {
   const s = getState();
-  const day = s.plan.days.find((d) => d.id === dayId);
+  const plan = activePlan();
+  const day = plan.days.find((d) => d.id === dayId);
   const now = Date.now();
   update((st) => {
     st.active = {
       id: uid(),
+      planId: plan.id,
       dayId,
       dayName: day.name,
       plate: day.plate,
@@ -188,6 +200,11 @@ export function loggedSetCount(a = A()) {
   return a ? Object.keys(a.log).length : 0;
 }
 
+/** Warm-up, neck and cardio blocks marked done. */
+export function doneCount(a = A()) {
+  return a ? Object.values(a.done ?? {}).filter(Boolean).length : 0;
+}
+
 /** Per lift (block, item): reps logged per set and the progression verdict. */
 export function liftResults(a = A()) {
   const labels = slotLabels(a.day);
@@ -238,13 +255,19 @@ export function finishSession() {
   a.day.blocks.forEach((blk, b) => {
     if (!a.done[b]) return;
     if (blk.kind === 'neck') extras.neck = blk.item;
-    if (blk.kind === 'cardio') extras.cardio = blk.type;
+    if (blk.kind === 'cardio') {
+      const c = cardioFor(blk);
+      extras.cardio = c.type;
+      extras.cardioMin = Math.round(c.total / 60);
+      if (c.machine) extras.machine = blk.machine;
+    }
   });
 
   const now = Date.now();
   const clock = Math.min(clockMs(a), total * 1000);
   const session = {
     id: a.id,
+    planId: a.planId,
     dayId: a.dayId,
     dayName: a.dayName,
     plate: a.plate,
@@ -258,7 +281,8 @@ export function finishSession() {
   };
   update((st) => {
     st.sessions.push(session);
-    for (const p of progression) st.weights[p.exerciseId] = { w: String(p.to), unit: a.unit };
+    const plan = planById(a.planId);
+    if (plan) for (const p of progression) plan.weights[p.exerciseId] = { w: String(p.to), unit: a.unit };
     st.active = null;
   });
   return session.id;
